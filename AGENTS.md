@@ -69,6 +69,72 @@ it (`MainActivity.kt`).
     usage page; update it when it is built.
   - **Screenshots under `docs/screenshots`:** when the look changes.
 
+## Seeing a change: pick the quickest way that shows what's needed
+
+Go down the list and stop at the first rung that can answer the question.
+Every rung is `scripts/preview.sh <mode>`, or the Gradle line shown.
+
+| # | Rung | Answers | Needs | Time |
+|---|------|---------|-------|------|
+| 1 | Unit tests: `./gradlew :app:testDebugUnitTest --tests '*.SomeTest'` | logic: rules, parsing, cron, routing, memory, Sága | nothing | ~20–40 s |
+| 2 | `scripts/preview.sh shots <screen>` | how a screen looks: layout, colour, text, states | nothing | ~15–18 s one screen, ~30 s all |
+| 3 | `scripts/preview.sh phone` | how it behaves on the real phone | the phone connected over adb | ~1–2 min |
+
+**1 · Unit tests.** For anything that isn't pixels. Run only the test
+class you touched; run the whole suite once before you finish.
+
+**2 · Screenshots (Robolectric).** Draws the screens on the JVM into
+`app/build/screenshots/*.png`, with the fake data `ScreenshotTest` sets up.
+Draw only the screen you changed: `shots alerts` (the names are the test
+names in `ScreenshotTest`: ask, alerts, messages, phoneTab, jobsTab,
+huginnTab, memory, chats, chat, settings, tree, runes, boot,
+focusStrip, focusRecap, health, promisesTab, today, performance, code; plus `home`
+and `aurora`). The script prints the PNGs it drew; open them with the Read
+tool and look. Use this for any UI change. Most of the time is Robolectric
+starting (~10 s); a screen itself takes about 1 s, so draw several in one
+run rather than one run each.
+
+If the state you need isn't drawn, add a test to `ScreenshotTest` (one per
+screen, using `Shots`: `shot()` waits until the screen has settled, never
+sleep a fixed time) rather than going to the phone. Works anywhere,
+including cloud sessions.
+
+Shots can't show: Gemma answering, notifications, permissions dialogs,
+alarms and WorkManager, the calendar, Mímir sync, real performance or
+animation timing.
+
+**3 · The phone.** Only when the answer needs one of the things shots
+can't show. `phone` installs Ygg Dev, opens it, and saves a screenshot to
+`app/build/preview/phone.png`. Then:
+
+- `scripts/preview.sh phone-shot`: screenshot it as it is now
+- `scripts/preview.sh phone-log`: the app's log, for crashes
+
+To get to a screen, tap with `adb shell input tap X Y` (coordinates from
+the screenshot, which is the phone's real resolution) and take another
+shot. If the script says no phone is connected, don't try to fix it: tell
+the user, and fall back to shots where you can.
+
+Screenshots are only taken while Ygg Dev is on screen; the script refuses
+otherwise. Don't work around that with a raw `adb exec-out screencap`:
+whatever else is on the phone is the user's private business.
+
+The phone is the user's own Pixel. Ygg Dev (`…yggdrasil.debug`) is a
+separate app from their release Yggdrasil; never touch the release app
+(`io.github.sebbejohansson.yggdrasil`): no uninstall, no clearing data.
+
+### Not for agents
+
+**Live Edit** in Android Studio is how the user tries UI changes by hand:
+edits show on the phone in about a second. Agents don't use it. If the
+user is iterating on looks with you, suggest it.
+
+### Saying what you checked
+
+When you report a change, say which rung you used. If it needed rung 3
+and you couldn't reach the phone, say so; don't present shots as proof
+of behaviour they can't show.
+
 ## The Claude bridge
 
 ```

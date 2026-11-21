@@ -65,17 +65,8 @@ class HomeScreenshotTest {
 
     @get:Rule(order = 1) val compose = createAndroidComposeRule<HomeActivity>()
 
-    private val out = File("build/screenshots").also { it.mkdirs() }
-
-    private fun shot(name: String) {
-        repeat(6) {
-            Thread.sleep(200)
-            shadowOf(Looper.getMainLooper()).idle()
-            compose.mainClock.advanceTimeBy(500)
-        }
-        val bmp = compose.onRoot().captureToImage().asAndroidBitmap()
-        File(out, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-    }
+    private val shots by lazy { io.github.sebbejohansson.yggdrasil.Shots(compose) }
+    private fun shot(name: String) = shots.shot(name)
 
     @Test fun homeScreen() {
         compose.mainClock.autoAdvance = false
