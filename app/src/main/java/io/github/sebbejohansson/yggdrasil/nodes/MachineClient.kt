@@ -124,6 +124,28 @@ open class MachineClient(private val machine: Machine, private val token: String
     /** Starts a draft: one coding agent per project. */
     fun startGoal(id: Long) { call("sindri", "POST", "/v1/goals/$id/start", JSONObject(), timeoutMs = 15_000) }
 
+    /**
+     * Ships a finished goal (POST /v1/goals/{id}/ship): Sindri pushes every
+     * unmerged branch, opens a pull request per repo and watches them; it
+     * answers at once, so the wait is for the pull requests to open.
+     */
+    fun shipGoal(id: Long): GoalShip? = Ships.parseOne(call("sindri", "POST", "/v1/goals/$id/ship", JSONObject(), timeoutMs = 90_000))
+
+    /** Stops shipping (DELETE /v1/goals/{id}/ship); the pull requests stay open. */
+    fun stopShip(id: Long): GoalShip? = Ships.parseOne(call("sindri", "DELETE", "/v1/goals/$id/ship"))
+
+    /** Your approval of every unmerged pull request at its head, for Sindri's merge gate (POST /v1/goals/{id}/ship/approve). */
+    fun approveShip(id: Long): GoalShip? = Ships.parseOne(call("sindri", "POST", "/v1/goals/$id/ship/approve", JSONObject(), timeoutMs = 30_000))
+
+    /** How goals ship there, and whether Claude's own /ship would be used now (GET /v1/settings/ship). */
+    fun shipSettings(): ShipSetup = Ships.parseSetup(call("sindri", "GET", "/v1/settings/ship", timeoutMs = 15_000))
+
+    /**
+     * Changes the fields in [patch] (Ships.patch); the answer is the settings and probe after.
+     * Android's HttpURLConnection takes PATCH (the desktop JDK's would refuse it), and Sindri has no other verb for it.
+     */
+    fun setShipSettings(patch: JSONObject): ShipSetup = Ships.parseSetup(call("sindri", "PATCH", "/v1/settings/ship", patch, timeoutMs = 15_000))
+
     /** A goal whose parts wait on Claude usage tries again now. */
     fun resumeGoal(id: Long) { call("sindri", "POST", "/v1/goals/$id/resume", JSONObject()) }
 

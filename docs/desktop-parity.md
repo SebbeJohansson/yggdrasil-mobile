@@ -328,8 +328,12 @@ dashboard's assistant picker; unlike the dashboard, only the chat moves (the
 phone's inbox, calendar and messages are its own). Its goals are listed in
 play with Start, Resume, New and Import from TODO, Linear or GitHub
 (`K/nodes/Goals.kt`, `K/nodes/GoalImport.kt`, Sindri's
-`GET /v1/goals/candidates`); reviewing, races,
-merging, pictures and context stay the desktop's. Its sessions' transcripts
+`GET /v1/goals/candidates`), and a finished one ships through Sindri
+(`K/nodes/Ship.kt`: `POST`/`DELETE /v1/goals/{id}/ship`,
+`POST /v1/goals/{id}/ship/approve`, and the machine's
+`/v1/settings/ship` in `ShipSettingsUi.kt`); the pull requests, CI, fixes and
+merge are all the machine's, never the phone's. Races, pictures and context
+stay the desktop's. Its sessions' transcripts
 are read as the widget reads them (`K/nodes/Transcript.kt` ports
 `transcriptView.ts`), without the widget's "load earlier" (the phone reads the
 last 400 KB).

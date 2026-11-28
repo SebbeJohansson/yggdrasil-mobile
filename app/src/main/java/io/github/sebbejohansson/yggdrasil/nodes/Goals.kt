@@ -7,8 +7,8 @@ import org.json.JSONObject
  * A machine's goals (Sindri's GET /v1/goals): long-running work across its
  * repos, as the desktop widget's Goals page shows them. The phone lists them,
  * opens one (GoalDialog) to answer its agents, reply, review and merge each
- * part's branch, restart a part, and close or reopen it; races and pictures
- * stay on the desktop.
+ * part's branch, restart a part, close or reopen it, and ship it (Ships);
+ * races and pictures stay on the desktop.
  */
 data class GoalPart(
     val repo: String?,
@@ -31,7 +31,7 @@ data class MachineGoal(
     val repos: List<String>,
     /** draft, running, needs-you, done, merged or closed. */
     val state: String,
-    /** What to do next: start, resume, answer, review, pick or none. */
+    /** What to do next: start, resume, answer, review, pick, approve (a ship waits for you) or none. */
     val nextAction: String,
     val nextText: String,
     val parts: List<GoalPart>,
@@ -39,6 +39,8 @@ data class MachineGoal(
     val closed: Boolean = false,
     /** Which part the next step is about, when one is. */
     val nextAgent: String? = null,
+    /** Its ship, once Ship was pressed (or the night shift shipped it); null before. */
+    val ship: GoalShip? = null,
 ) {
     /** A draft that names its projects can be started from here. */
     val startable: Boolean get() = state == "draft" && repos.isNotEmpty()
@@ -124,6 +126,7 @@ object Goals {
             }.let(::currentParts),
             closed = g.has("closedAt") && !g.isNull("closedAt"),
             nextAgent = next?.str("agent"),
+            ship = Ships.parse(g.optJSONObject("ship")),
         )
     }
 
