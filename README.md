@@ -267,6 +267,24 @@ Each machine's other parts are asked the same way, each on its own port:
   turn ends), **Read** for its transcript, **Review** for its branch (commits,
   files, the diff) with **Merge** into its base or **Open PR**, **Restart**
   for a new agent from the newest base, and **Close goal** / **Reopen**.
+  **Ship** (pressed twice) on a goal ready to review has that machine's
+  Sindri open a pull request per project, watch CI and reviews, send
+  failures back to the part's agent (up to its fix rounds) and, once every
+  pull request is green and approved, merge them all with a merge commit.
+  While it ships, the goal shows a Ship card: its state (cyan while it goes
+  on its own, amber when it is awaiting approval or needs you), what
+  happened last, and each pull request with CI, review, conflicts, fixes, and
+  whether Claude Code's own /ship watches it, with **PR** to open it.
+  **Approve** (pressed twice) gives your approval through Sindri, as GitHub
+  never lets you approve a pull request opened under your own login; a push
+  after it needs a new one. **Stop shipping** stops watching; the pull
+  requests stay open, and **Ship again** starts over.
+- **Shipping:** each machine reached directly whose Yggdrasil ships goals
+  has a Shipping card: fix rounds per pull request (0 to 10), whether the
+  night shift's goals ship once done, when Claude's own /ship is used (tried
+  on new versions, known versions only, or never), its pane's permission
+  mode, and whether it would be used now and why not. **Forget** takes a
+  version off the known or refused list, so it is tried again.
   **Import** lists what could become a goal there, as the desktop's import:
   a project's TODO lines, your Linear issues, or the open GitHub issues of its
   projects (each with its project picked; its pull request closes the issue).

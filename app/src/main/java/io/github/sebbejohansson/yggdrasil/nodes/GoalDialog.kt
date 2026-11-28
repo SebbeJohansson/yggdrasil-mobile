@@ -59,7 +59,7 @@ private const val DIFF_LINES = 400
  * each part (one agent per repo) with what it last said, what it waits on
  * you for (questions to answer, a tool to allow), a reply box, its branch
  * to review with Merge and Open PR, Restart, and the goal's Start, Resume,
- * Close and Reopen.
+ * Ship, Approve, Stop shipping, Close and Reopen.
  */
 @Composable
 fun GoalDialog(d: DeviceSessions, goalId: Long, vm: CodeViewModel, onRead: (ReadTarget) -> Unit, onDismiss: () -> Unit) {
@@ -69,6 +69,8 @@ fun GoalDialog(d: DeviceSessions, goalId: Long, vm: CodeViewModel, onRead: (Read
     var note by remember(goalId) { mutableStateOf<String?>(null) }
     var busy by remember(goalId) { mutableStateOf(false) }
     var confirmClose by remember(goalId) { mutableStateOf(false) }
+    var confirmShip by remember(goalId) { mutableStateOf(false) }
+    var confirmApprove by remember(goalId) { mutableStateOf(false) }
 
     fun act(doing: String, done: String, block: (MachineClient) -> Unit) {
         busy = true
@@ -88,7 +90,7 @@ fun GoalDialog(d: DeviceSessions, goalId: Long, vm: CodeViewModel, onRead: (Read
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(goal?.title ?: "Goal $goalId", style = HudText.title, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                    HudLabel(listOfNotNull("on ${d.title}", goal?.let { Goals.LABEL[it.state] ?: it.state }, goal?.repos?.joinToString(" · ")?.ifEmpty { null })
+                    HudLabel(listOfNotNull("on ${d.title}", goal?.let(::goalLabel), goal?.repos?.joinToString(" · ")?.ifEmpty { null })
                         .joinToString(" · "))
                 }
                 HudButton("Close", onDismiss, kind = HudButtonKind.SMALL)
@@ -99,10 +101,12 @@ fun GoalDialog(d: DeviceSessions, goalId: Long, vm: CodeViewModel, onRead: (Read
             }
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (goal.nextText.isNotBlank()) {
-                    Text("Next: ${goal.nextText}", style = HudText.small.copy(color = goalStateColor(goal.state)))
+                    Text("Next: ${goal.nextText}", style = HudText.small.copy(color = goalColor(goal)))
                 }
                 GoalActions(goal, busy, confirmClose, onConfirmClose = { confirmClose = it }, act = ::act)
+                ShipActions(goal, busy, confirmShip, { confirmShip = it }, confirmApprove, { confirmApprove = it }, act = ::act)
                 note?.let { Text(it, style = HudText.meta.copy(color = Hud.cyan)) }
+                goal.ship?.let { ShipCard(it) }
                 if (goal.parts.isEmpty()) {
                     Text(if (goal.repos.isEmpty()) "A draft with no project: give it one on the desktop, or make a new goal with one."
                         else "Not started: Start runs one agent per project.", style = HudText.small.copy(color = Hud.overlay0))
@@ -133,6 +137,79 @@ private fun GoalActions(goal: MachineGoal, busy: Boolean, confirmClose: Boolean,
                 },
                 kind = HudButtonKind.SMALL, enabled = !busy, accent = Hud.amber,
             )
+        }
+    }
+}
+
+/**
+ * Ship (two presses: pull requests open and, once all are green and
+ * approved, every one merges), Approve while Sindri waits for your approval
+ * (two presses: it lets the merge go), and Stop shipping (one: the pull
+ * requests stay open).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ShipActions(
+    goal: MachineGoal,
+    busy: Boolean,
+    confirmShip: Boolean,
+    onConfirmShip: (Boolean) -> Unit,
+    confirmApprove: Boolean,
+    onConfirmApprove: (Boolean) -> Unit,
+    act: (String, String, (MachineClient) -> Unit) -> Unit,
+) {
+    val ship = Ships.canShip(goal)
+    val approve = Ships.canApprove(goal)
+    val stop = Ships.stoppable(goal.ship) && !goal.closed
+    if (!ship && !approve && !stop) return
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (ship) HudButton(
+            if (confirmShip) "Press again: a pull request per project, all merge once green and approved"
+            else if (goal.ship != null) "Ship again" else "Ship",
+            {
+                if (!confirmShip) onConfirmShip(true)
+                else { onConfirmShip(false); act("Opening pull requests…", "Shipping: Sindri watches CI and reviews.") { it.shipGoal(goal.id) } }
+            },
+            kind = HudButtonKind.SMALL, enabled = !busy,
+        )
+        if (approve) HudButton(
+            if (confirmApprove) "Press again: approve and merge them all" else "Approve",
+            {
+                if (!confirmApprove) onConfirmApprove(true)
+                else { onConfirmApprove(false); act("Approving…", "Approved: they merge on Sindri's next pass.") { it.approveShip(goal.id) } }
+            },
+            kind = HudButtonKind.SMALL, enabled = !busy, accent = Hud.amber,
+        )
+        if (stop) HudButton("Stop shipping", { act("Stopping…", "Stopped. The pull requests stay open.") { it.stopShip(goal.id) } },
+            kind = HudButtonKind.SMALL, enabled = !busy)
+    }
+}
+
+/** A goal's ship: its state and note, and each pull request with CI, review, fixes and its link. */
+@Composable
+private fun ShipCard(ship: GoalShip) {
+    val uri = LocalUriHandler.current
+    val color = shipColor(ship.state)
+    Column(Modifier.fillMaxWidth().leftStripe(color).padding(start = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HudLabel(Ships.label(ship.state), color = color, modifier = Modifier.weight(1f))
+            if (ship.by == "night") Text("by the night shift", style = HudText.meta)
+        }
+        ship.note?.let { Text(it, style = HudText.meta.copy(color = if (Ships.wantsYou(ship.state)) Hud.amber else Hud.overlay2), maxLines = 4, overflow = TextOverflow.Ellipsis) }
+        ship.parts.forEach { p ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text(p.repo, style = HudText.small.copy(color = Hud.text), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(Ships.partLine(p).ifEmpty { "opened" },
+                        style = HudText.meta.copy(color = when {
+                            p.merged -> Hud.green
+                            Ships.partWantsYou(p) -> Hud.amber
+                            else -> Hud.cyan
+                        }))
+                    p.error?.let { Text(it, style = HudText.meta.copy(color = Hud.amber), maxLines = 3, overflow = TextOverflow.Ellipsis) }
+                }
+                p.url?.let { link -> HudButton("PR", { uri.openUri(link) }, kind = HudButtonKind.SMALL) }
+            }
         }
     }
 }
@@ -330,6 +407,31 @@ private fun partColor(status: String): Color = when (status) {
     "running", "scheduled" -> Hud.green
     "done" -> Hud.cyan
     else -> Hud.overlay0
+}
+
+/** Cyan while a ship goes on its own, amber when it wants you, green once shipped. */
+internal fun shipColor(state: String): Color = when {
+    Ships.wantsYou(state) -> Hud.amber
+    Ships.active(state) -> Hud.cyan
+    state == "shipped" -> Hud.green
+    else -> Hud.overlay0
+}
+
+/** A goal's colour: its ship's while one is on or wants you, else its state's. */
+internal fun goalColor(goal: MachineGoal): Color {
+    val ship = goal.ship
+    return if (ship != null && !goal.closed && (Ships.active(ship.state) || Ships.wantsYou(ship.state))) shipColor(ship.state) else goalStateColor(goal.state)
+}
+
+/** A goal's state in words: its ship's while one is on or wants you. */
+internal fun goalLabel(goal: MachineGoal): String {
+    val ship = goal.ship
+    return when {
+        goal.closed -> "Closed"
+        ship != null && (Ships.active(ship.state) || Ships.wantsYou(ship.state)) -> Ships.label(ship.state)
+        goal.state == "merged" -> "Merged"
+        else -> Goals.LABEL[goal.state] ?: goal.state
+    }
 }
 
 internal fun goalStateColor(state: String): Color = when (state) {

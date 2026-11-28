@@ -167,11 +167,11 @@ fun MachineGoals(d: DeviceSessions, goals: List<MachineGoal>, vm: CodeViewModel,
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun GoalRow(g: MachineGoal, onOpen: () -> Unit, quick: @Composable () -> Unit) {
-    val color = if (g.closed) Hud.overlay0 else goalStateColor(g.state)
+    val color = if (g.closed) Hud.overlay0 else goalColor(g)
     Column(Modifier.fillMaxWidth().leftStripe(color).clickable(onClick = onOpen).padding(start = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(g.title, style = HudText.small.copy(color = Hud.text), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            Text(if (g.closed) "Closed" else if (g.state == "merged") "Merged" else Goals.LABEL[g.state] ?: g.state, style = HudText.meta.copy(color = color))
+            Text(goalLabel(g), style = HudText.meta.copy(color = color))
         }
         val parts = if (g.parts.isEmpty()) g.repos.joinToString(" · ").ifEmpty { "no project yet" }
             else g.parts.joinToString(" · ") { p -> "${p.repo ?: p.label ?: "part"} ${Goals.partLabel(p.status)}${if (p.merged) " ✓" else ""}" }

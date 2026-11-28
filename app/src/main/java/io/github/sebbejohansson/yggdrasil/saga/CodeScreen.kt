@@ -53,6 +53,7 @@ import io.github.sebbejohansson.yggdrasil.nodes.TranscriptDialog
 import io.github.sebbejohansson.yggdrasil.nodes.MachineService
 import io.github.sebbejohansson.yggdrasil.nodes.MachineStatus
 import io.github.sebbejohansson.yggdrasil.nodes.MachineCleanup
+import io.github.sebbejohansson.yggdrasil.nodes.MachineShipSettings
 import io.github.sebbejohansson.yggdrasil.nodes.MachineUpgrade
 import io.github.sebbejohansson.yggdrasil.nodes.Machines
 import io.github.sebbejohansson.yggdrasil.nodes.YggReleases
@@ -353,6 +354,7 @@ private fun DevicePanel(
         val machine = s.machines.firstOrNull { it.machine.id == d.device }
         if (d.direct && machine?.health != null) MachineUpgrade(d, machine, s.latest, vm)
         if (d.direct && machine?.health != null) MachineCleanup(d, vm)
+        if (d.direct && machine?.health != null && d.drivableBy(s.me)) MachineShipSettings(d, vm)
         when {
             !d.drivableBy(s.me) -> Text("Look only: ${d.device} does not take requests from ${s.me} (SAGA_DRIVE_FROM there).", style = HudText.meta)
             d.quiet(now) -> Text("Not heard from in a while. What you ask waits until it is back, for up to 30 minutes.", style = HudText.meta)
