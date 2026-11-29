@@ -1,6 +1,7 @@
 package io.github.sebbejohansson.yggdrasil.nodes
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -51,14 +52,14 @@ import kotlinx.coroutines.launch
 /** How often an open goal's agents are read again. */
 private const val AGENT_READ_MS = 4_000L
 
-/** How much of a diff is drawn; the rest is on the desktop. */
+/** How much of one file's diff is drawn; the rest is on the desktop. */
 private const val DIFF_LINES = 400
 
 /**
  * One goal on a machine, opened from its row: its state and next step, and
  * each part (one agent per repo) with what it last said, what it waits on
  * you for (questions to answer, a tool to allow), a reply box, its branch
- * to review (its before/after screenshots too) with Merge and Open PR, Restart, its fresh check with Check
+ * to review (its before/after screenshots too, each file's diff) with Merge (or Merge anyway) and Open PR, Restart, its fresh check with Check
  * again, and the goal's Start, Resume, Ship (or Ship anyway past a check),
  * Approve, Stop shipping, Close and Reopen; last, what it used of Claude and
  * Copilot (GoalUsageCard).
@@ -305,11 +306,19 @@ private fun PartCard(
             delay(AGENT_READ_MS)
         }
     }
-    LaunchedEffect(p.agent, reviewing, reads) {
+    var merging by remember(p.agent) { mutableStateOf(false) }
+    var merge by remember(p.agent) { mutableStateOf(MergeState()) }
+
+    // Read again after anything done here, when the agent's turn starts or ends (its commits may have
+    // changed), when the goal's check moves (it holds the merge), and while the tests or the check run.
+    LaunchedEffect(p.agent, reviewing, reads, agent?.working, goal.check?.state) {
         if (!reviewing) return@LaunchedEffect
-        vm.onMachine(d.device) { it.review(p.agent) }
-            .onSuccess { review = it; reviewError = null }
-            .onFailure { reviewError = it.message ?: "no review" }
+        do {
+            vm.onMachine(d.device) { it.review(p.agent) }
+                .onSuccess { review = it; reviewError = null }
+                .onFailure { reviewError = it.message ?: "no review" }
+            delay(AGENT_READ_MS)
+        } while (review?.settling == true)
     }
     val loadShot: ShotLoader = { shot ->
         shots.get(p.agent, shot.name)?.let { Result.success(it) }
@@ -377,8 +386,21 @@ private fun PartCard(
             )
         }
 
-        if (reviewing) ReviewView(review, reviewError, loadShot,
-            onMerge = { act("Merging ${p.branch}…", "Merged ${p.branch} into ${review?.base ?: "its base"}.") { it.mergePart(p.agent) }; reads++ },
+        if (reviewing) ReviewView(review, reviewError, loadShot, merge, merging,
+            onMerge = { force ->
+                merging = true
+                merge = MergeState("Merging ${p.branch}…")
+                scope.launch {
+                    merge = vm.onMachine(d.device) { it.mergePart(p.agent, force) }.fold(
+                        { MergeState("Merged ${p.branch} into ${review?.base ?: "its base"}.") },
+                        { val why = it.message ?: "it did not work"; MergeState(why, failed = true, held = GoalWork.mergeHeldByCheck(why)) },
+                    )
+                    merging = false
+                    // Only now: reading while it merged showed the branch as unmerged.
+                    reads++
+                    vm.refreshAfter()
+                }
+            },
             onPullRequest = {
                 scope.launch {
                     said = "Opening a pull request…"
@@ -423,40 +445,122 @@ private fun Questions(pending: AgentPending, onSend: (Map<String, String>) -> Un
     }
 }
 
-/** A part's branch: what is in it, its before/after pictures, the diff, and Merge or Open PR. */
+/** What the last Merge said; [held] when only the goal's check refused it. */
+internal data class MergeState(val said: String? = null, val failed: Boolean = false, val held: Boolean = false)
+
+/**
+ * A part's branch, what you need to decide first: what was asked, what the
+ * agent left out and says it did, the tests on this commit; then its commits,
+ * before/after pictures, files (each opening its own diff), and Merge (two
+ * presses) or Open PR. While the goal's check holds the merge, the reason
+ * stands instead of Merge, with Merge anyway (two presses) if force gets past.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ReviewView(review: GoalReview?, error: String?, loadShot: ShotLoader, onMerge: () -> Unit, onPullRequest: () -> Unit) {
+internal fun ReviewView(
+    review: GoalReview?,
+    error: String?,
+    loadShot: ShotLoader,
+    merge: MergeState,
+    merging: Boolean,
+    onMerge: (force: Boolean) -> Unit,
+    onPullRequest: () -> Unit,
+) {
     Column(Modifier.fillMaxWidth().background(Hud.crust).padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         when {
             error != null -> Text(error, style = HudText.meta.copy(color = Hud.amber))
             review == null -> Text("Reading the branch…", style = HudText.meta)
             else -> {
+                // A new commit takes back a first press: it was about the old one.
+                var confirm by remember(review.branch, review.head) { mutableStateOf(false) }
+                var confirmForce by remember(review.branch, review.head) { mutableStateOf(false) }
+                var reportOpen by remember(review.branch) { mutableStateOf(false) }
+                val held = review.held.takeIf { review.mergeable }
+                review.asked?.let { Text("Asked: $it", style = HudText.small.copy(color = Hud.text)) }
                 Text("${review.branch} → ${review.base}${if (review.merged) " · merged" else ""}", style = HudText.meta.copy(fontFamily = HudFonts.mono))
+                if (review.behind > 0) Text("${review.behind} commit${if (review.behind == 1) "" else "s"} behind ${review.base}.", style = HudText.meta.copy(color = Hud.yellow))
                 if (review.conflicts.isNotEmpty()) Text("Conflicts with ${review.base}: ${review.conflicts.joinToString(", ")}. Ask the agent to rebase, or merge on the desktop.",
                     style = HudText.meta.copy(color = Hud.amber))
                 if (review.uncommitted.isNotEmpty()) Text("Not committed yet: ${review.uncommitted.size} file${if (review.uncommitted.size == 1) "" else "s"}.", style = HudText.meta.copy(color = Hud.yellow))
-                review.commits.forEach { c -> Text("${c.hash}  ${c.subject}", style = HudText.meta.copy(fontFamily = HudFonts.mono), maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                review.files.forEach { f ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(f.path, style = HudText.meta.copy(color = Hud.text), modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(GoalWork.fileChange(f), style = HudText.meta.copy(fontFamily = HudFonts.mono))
-                    }
+                if (review.notDone.isNotEmpty()) Column(Modifier.fillMaxWidth().leftStripe(Hud.amber).padding(start = 8.dp)) {
+                    Text("Not done", style = HudText.small.copy(color = Hud.amber))
+                    review.notDone.forEach { Text("· $it", style = HudText.meta.copy(color = Hud.text)) }
                 }
+                review.tests?.let { t ->
+                    val color = when {
+                        !t.current -> Hud.yellow
+                        t.status == "passed" -> Hud.green
+                        t.status == "failed" -> Hud.red
+                        else -> Hud.cyan
+                    }
+                    Text(GoalWork.testsLine(t), style = HudText.meta.copy(color = color))
+                }
+                review.report?.let { words ->
+                    // Folded: the part's card above already shows its last words.
+                    Text("${if (reportOpen) "▾" else "▸"} What the agent says", style = HudText.meta.copy(color = Hud.cyan),
+                        modifier = Modifier.fillMaxWidth().clickable { reportOpen = !reportOpen }.padding(vertical = 6.dp))
+                    if (reportOpen) Markdown(words, Modifier.fillMaxWidth())
+                }
+                review.commits.forEach { c -> Text("${c.hash}  ${c.subject}", style = HudText.meta.copy(fontFamily = HudFonts.mono), maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 val rows = remember(review.screenshots) { GoalWork.shotRows(review.screenshots) }
                 ShotRowsView(rows, loadShot)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (review.mergeable) HudButton("Merge", onMerge, kind = HudButtonKind.SMALL)
+                if (review.files.isNotEmpty()) ReviewFiles(review)
+                held?.let { Text("Merge is held: ${it.reason}", style = HudText.meta.copy(color = Hud.amber)) }
+                // A refusal for the check is already said by the line above.
+                merge.said?.takeUnless { merge.held && held != null }?.let { Text(it, style = HudText.meta.copy(color = if (merge.failed) Hud.amber else Hud.cyan)) }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (review.mergeable && held == null) HudButton(
+                        if (confirm) "Press again: merge into ${review.base}" else "Merge",
+                        { if (!confirm) { confirm = true; confirmForce = false } else { confirm = false; onMerge(false) } },
+                        kind = HudButtonKind.SMALL, enabled = !merging,
+                    )
+                    // An older Sindri sends no hold: its refusal is what offers this.
+                    if (review.mergeable && (held?.canForce ?: merge.held)) HudButton(
+                        if (confirmForce) "Press again: merge without a passed check" else "Merge anyway",
+                        { if (!confirmForce) { confirmForce = true; confirm = false } else { confirmForce = false; onMerge(true) } },
+                        kind = HudButtonKind.SMALL, enabled = !merging, accent = Hud.amber,
+                    )
                     if (!review.merged && review.commits.isNotEmpty()) HudButton("Open PR", onPullRequest, kind = HudButtonKind.SMALL)
                 }
-                if (review.diff.isNotBlank()) Diff(review.diff, review.diffTruncated)
             }
         }
     }
 }
 
+/** The branch's size, then each file; a tap opens its diff (open already when it is the only one). */
 @Composable
-private fun Diff(diff: String, truncated: Boolean) {
-    val lines = remember(diff) { diff.lines() }
+private fun ReviewFiles(review: GoalReview) {
+    val diffs = remember(review.diff) { GoalWork.fileDiffs(review.diff) }
+    var open by remember(review.branch) { mutableStateOf(setOfNotNull(review.files.singleOrNull()?.path)) }
+    Column(Modifier.fillMaxWidth()) {
+        Text(GoalWork.totals(review.files), style = HudText.meta.copy(color = Hud.subtext0))
+        review.files.forEach { f ->
+            val shown = f.path in open
+            Row(
+                Modifier.fillMaxWidth().clickable { open = if (shown) open - f.path else open + f.path }.padding(vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(if (shown) "▾" else "▸", style = HudText.meta.copy(color = Hud.cyan))
+                // The end of a long path tells files apart, so the start is what gets cut.
+                Text(f.path, style = HudText.meta.copy(color = Hud.text), modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.StartEllipsis)
+                Text(GoalWork.fileChange(f), style = HudText.meta.copy(fontFamily = HudFonts.mono))
+            }
+            val path = GoalWork.newPath(f.path)
+            val omitted = review.omitted[path]
+            if (omitted != null) Text(GoalWork.omittedWhy(omitted), style = HudText.meta, modifier = Modifier.padding(start = 16.dp))
+            if (shown && omitted == null) {
+                val lines = diffs[path]
+                if (lines != null) Diff(lines)
+                else Text(if (review.diffTruncated) "Too far into a long diff: read it on the desktop." else "No text diff.", style = HudText.meta)
+            }
+        }
+        if (review.diffTruncated && review.omitted.isEmpty()) Text("The diff is cut short; the rest is on the desktop.", style = HudText.meta)
+    }
+}
+
+@Composable
+private fun Diff(diff: List<String>) {
+    val lines = remember(diff) { GoalWork.body(diff) }
     Column(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
         lines.take(DIFF_LINES).forEach { line ->
             val color = when (GoalWork.lineKind(line)) {
@@ -468,7 +572,7 @@ private fun Diff(diff: String, truncated: Boolean) {
             }
             Text(line.ifEmpty { " " }, style = HudText.meta.copy(fontFamily = HudFonts.mono, color = color, fontSize = 11.sp), softWrap = false)
         }
-        if (lines.size > DIFF_LINES || truncated) Text("… the rest of the diff is on the desktop.", style = HudText.meta)
+        if (lines.size > DIFF_LINES) Text("… the rest of this file is on the desktop.", style = HudText.meta)
     }
 }
 

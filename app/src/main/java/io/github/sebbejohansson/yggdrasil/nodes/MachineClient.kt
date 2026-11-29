@@ -222,8 +222,14 @@ open class MachineClient(private val machine: Machine, private val token: String
      */
     fun screenshot(id: String, name: String): ByteArray = bytes("sindri", "/v1/agents/${enc(id)}/screenshots/${enc(name)}")
 
-    /** Merges the part's branch into the branch it was cut from, in that machine's checkout. */
-    fun mergePart(id: String) { call("sindri", "POST", "/v1/agents/${enc(id)}/merge", JSONObject(), timeoutMs = 60_000) }
+    /**
+     * Merges the part's branch into the branch it was cut from, in that
+     * machine's checkout. Sindri refuses a goal's branch no check has passed on;
+     * [force] merges past a check that is not running.
+     */
+    fun mergePart(id: String, force: Boolean = false) {
+        call("sindri", "POST", "/v1/agents/${enc(id)}/merge", JSONObject().apply { if (force) put("force", true) }, timeoutMs = 60_000)
+    }
 
     /** Pushes the part's branch and opens a GitHub pull request; its link. */
     fun pullRequest(id: String): String? =

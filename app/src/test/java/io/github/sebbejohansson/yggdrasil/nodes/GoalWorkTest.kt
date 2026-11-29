@@ -113,4 +113,62 @@ class GoalWorkTest {
         val twice = listOf(ReviewShot("a.png", "", "a", false), ReviewShot("a.jpg", "", "a", false))
         assertEquals(listOf(ShotRow("a", null, twice[0])), GoalWork.shotRows(twice))
     }
+
+    @Test
+    fun aDiffIsCutByFile() {
+        val diff = "diff --git a/a.kt b/a.kt\n--- a/a.kt\n+++ b/a.kt\n+one\ndiff --git a/old.md b/docs/new.md\nrename from old.md\n"
+        val files = GoalWork.fileDiffs(diff)
+        assertEquals(listOf("a.kt", "docs/new.md"), files.keys.toList())
+        assertEquals(listOf("diff --git a/a.kt b/a.kt", "--- a/a.kt", "+++ b/a.kt", "+one"), files["a.kt"])
+        assertTrue(GoalWork.fileDiffs("").isEmpty())
+        // numstat's two ways of writing a rename.
+        assertEquals("docs/new.md", GoalWork.newPath("old.md => docs/new.md"))
+        assertEquals("src/b/x.kt", GoalWork.newPath("src/{a => b}/x.kt"))
+        assertEquals("src/x.kt", GoalWork.newPath("src/{old => }/x.kt"))
+        assertEquals("a.kt", GoalWork.newPath("a.kt"))
+    }
+
+    @Test
+    fun aReviewsTotalsAndWhatTheCheckHoldsBack() {
+        assertEquals("2 files · +3 −1", GoalWork.totals(listOf(ReviewFile("a", 3, 1), ReviewFile("b.png", null, null))))
+        assertEquals("1 file · +0 −0", GoalWork.totals(listOf(ReviewFile("b.png", null, null))))
+        assertTrue(GoalWork.mergeHeldByCheck("x's sindri answered 409: goal 7 has not been checked yet (merge anyway to skip it)"))
+        assertFalse(GoalWork.mergeHeldByCheck("goal 7 is being checked in a fresh agent; merge once the check passes"))
+    }
+
+    @Test
+    fun aDiffLosesOnlyItsHeader() {
+        assertEquals(
+            listOf("@@ -1 +1 @@", "--- a removed line starting with dashes", "+new"),
+            GoalWork.body(listOf("diff --git a/a b/a", "index 1..2", "--- a/a", "+++ b/a", "@@ -1 +1 @@", "--- a removed line starting with dashes", "+new")),
+        )
+        assertEquals(listOf("rename from a", "rename to b"), GoalWork.body(listOf("diff --git a/a b/b", "rename from a", "rename to b")))
+    }
+
+    @Test
+    fun aReviewSaysWhatYouNeedToDecide() {
+        val r = GoalWork.parseReview("""{"branch":"x","base":"main","commits":[{"hash":"abc1234","subject":"s"}],
+            "head":"abc1234","behind":3,"asked":"Add a button","report":"Added.","notDone":["the rule: needs a token"],
+            "tests":{"status":"failed","command":"npm run test","head":"0ddba11","current":false,"exitCode":1},
+            "held":{"reason":"goal 2 is being checked","canForce":false},
+            "omitted":[{"path":"yarn.lock","why":"generated"}]}""")
+        assertEquals("abc1234", r.head)
+        assertEquals(3, r.behind)
+        assertEquals("Add a button", r.asked)
+        assertEquals("Added.", r.report)
+        assertEquals(listOf("the rule: needs a token"), r.notDone)
+        assertEquals("Tests failed (exit 1): npm run test · on 0ddba11, the branch has moved since", GoalWork.testsLine(r.tests!!))
+        assertEquals(ReviewHold("goal 2 is being checked", false), r.held)
+        assertEquals(mapOf("yarn.lock" to "generated"), r.omitted)
+        assertTrue(r.settling)
+
+        // An older Sindri sends none of it.
+        val old = GoalWork.parseReview("""{"branch":"x","base":"main"}""")
+        assertNull(old.head)
+        assertNull(old.tests)
+        assertNull(old.held)
+        assertEquals(0, old.behind)
+        assertTrue(old.notDone.isEmpty() && old.omitted.isEmpty())
+        assertFalse(old.settling)
+    }
 }

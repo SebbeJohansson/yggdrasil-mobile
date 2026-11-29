@@ -264,10 +264,19 @@ Each machine's other parts are asked the same way, each on its own port:
   **Open** (or a tap on the goal) shows all of it: each part's last words as
   Markdown, its questions to answer (choices as buttons, or your own words)
   or the tool it wants to use (Allow, Deny), a reply box (sent when a busy
-  turn ends), **Read** for its transcript, **Review** for its branch (commits,
-  files, the before/after screenshots its screenshot agent took, the diff)
-  with **Merge** into its base or **Open PR**, **Restart**
+  turn ends), **Read** for its transcript, **Review** for its branch (what was
+  asked, how far it is behind its base, the pieces the agent says are not done,
+  how the machine's test run went and whether it was on this commit, the
+  agent's own report folded away, commits,
+  the before/after screenshots its screenshot agent took, and its files,
+  each opening its own diff on a tap) with **Merge** (pressed twice) into its
+  base or **Open PR**, **Restart**
   for a new agent from the newest base, and **Close goal** / **Reopen**.
+  While the goal check has not passed on that commit, the review says why
+  instead of offering **Merge**, with **Merge anyway** (pressed twice) unless
+  the check is still running. A file whose diff is left out (generated, or too
+  long) says so. The review is read again after a merge, when the agent's turn
+  ends, and while tests or the check run.
   The screenshots show one row per view, Before and After side by side (a
   dash and "no before" or "no after" where a side is missing); tap one for
   it full screen, where Before and After switch with a tap or a swipe.

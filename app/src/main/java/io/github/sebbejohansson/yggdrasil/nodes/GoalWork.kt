@@ -56,6 +56,19 @@ data class ReviewShot(val name: String, val url: String, val view: String, val b
 /** One view's pair, either side possibly missing: the review draws one row per view. */
 data class ShotRow(val view: String, val before: ReviewShot?, val after: ReviewShot?)
 
+/** The test run Sindri made itself on the branch: running, passed or failed. */
+data class ReviewTests(
+    val status: String,
+    val command: String,
+    val head: String,
+    /** False when the branch has moved since the run. */
+    val current: Boolean,
+    val exitCode: Int?,
+)
+
+/** Why the goal check would refuse a merge now; [canForce] when `force` gets past it. */
+data class ReviewHold(val reason: String, val canForce: Boolean)
+
 data class GoalReview(
     val branch: String,
     val base: String,
@@ -68,7 +81,25 @@ data class GoalReview(
     val uncommitted: List<String>,
     /** Before/after pictures; empty when no screenshot agent ran, or on a Sindri without them. */
     val screenshots: List<ReviewShot> = emptyList(),
+    // All of these are missing on an older Sindri.
+    /** The branch's tip; null once the branch is gone. */
+    val head: String? = null,
+    /** How many commits of the base the branch lacks. */
+    val behind: Int = 0,
+    /** The goal's title, else the agent's task. */
+    val asked: String? = null,
+    /** The agent's last message; null while it works. */
+    val report: String? = null,
+    /** Its "Not done:" lines. */
+    val notDone: List<String> = emptyList(),
+    val tests: ReviewTests? = null,
+    val held: ReviewHold? = null,
+    /** Files whose diff is left out, by path: "generated" or "too long". */
+    val omitted: Map<String, String> = emptyMap(),
 ) {
+    /** Tests or the goal check still run, so reading again will say more. */
+    val settling: Boolean get() = tests?.status == "running" || held?.canForce == false
+
     /** Something to merge: commits not merged yet, and nothing in the way. */
     val mergeable: Boolean get() = !merged && commits.isNotEmpty() && conflicts.isEmpty()
 }
@@ -121,6 +152,17 @@ object GoalWork {
             diffTruncated = o.optBoolean("diffTruncated"),
             uncommitted = o.optJSONArray("uncommitted").strings(),
             screenshots = o.optJSONArray("screenshots").objects().mapNotNull(::parseShot),
+            head = o.str("head"),
+            behind = o.optInt("behind"),
+            asked = o.str("asked"),
+            report = o.str("report"),
+            notDone = o.optJSONArray("notDone").strings(),
+            tests = o.optJSONObject("tests")?.let { t ->
+                ReviewTests(t.str("status") ?: return@let null, t.str("command") ?: "tests", t.str("head") ?: "",
+                    t.optBoolean("current", true), if (t.has("exitCode") && !t.isNull("exitCode")) t.optInt("exitCode") else null)
+            },
+            held = o.optJSONObject("held")?.let { h -> h.str("reason")?.let { ReviewHold(it, h.optBoolean("canForce")) } },
+            omitted = o.optJSONArray("omitted").objects().mapNotNull { f -> f.str("path")?.let { it to (f.str("why") ?: "") } }.toMap(),
         )
     }
 
@@ -149,6 +191,74 @@ object GoalWork {
         shots.groupBy { it.view }
             .map { (view, same) -> ShotRow(view, same.firstOrNull { it.before }, same.firstOrNull { !it.before }) }
             .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER, ShotRow::view).thenBy(ShotRow::view))
+
+    /** The test run in a line, saying when it was on an older commit. */
+    fun testsLine(t: ReviewTests): String {
+        val how = when (t.status) {
+            "passed" -> "Tests passed"
+            "failed" -> "Tests failed" + (t.exitCode?.let { " (exit $it)" } ?: "")
+            "running" -> "Tests running"
+            else -> "Tests ${t.status}"
+        }
+        val stale = if (t.current) "" else " · on ${t.head.take(7)}, the branch has moved since"
+        return "$how: ${t.command}$stale"
+    }
+
+    /** Why a file's diff is not in the review. */
+    fun omittedWhy(why: String): String = when (why) {
+        "generated" -> "Diff left out: generated file."
+        else -> "Diff left out: too long for a review. Read it on the desktop."
+    }
+
+    /** The review's size in a line: "3 files · +120 −30". */
+    fun totals(files: List<ReviewFile>): String =
+        "${files.size} file${if (files.size == 1) "" else "s"} · +${files.sumOf { it.added ?: 0 }} −${files.sumOf { it.removed ?: 0 }}"
+
+    /**
+     * The diff cut per file, by the path after the change, so a phone can open
+     * one file at a time instead of scrolling past all the others. A file the
+     * truncated diff never reached has no entry.
+     */
+    fun fileDiffs(diff: String): Map<String, List<String>> {
+        val out = linkedMapOf<String, MutableList<String>>()
+        var current: MutableList<String>? = null
+        for (line in diff.removeSuffix("\n").lines()) {
+            if (line.startsWith("diff --git ")) {
+                current = out.getOrPut(line.substringAfterLast(" b/").removeSuffix("\"")) { mutableListOf() }
+            }
+            current?.add(line)
+        }
+        return out
+    }
+
+    /**
+     * A file's diff without git's header (diff --git, index, ---, +++), which
+     * only repeats the path above it. What else the header says (a rename, a
+     * mode, "Binary files differ") stays.
+     */
+    fun body(lines: List<String>): List<String> {
+        val first = lines.indexOfFirst { it.startsWith("@@") }.let { if (it < 0) lines.size else it }
+        val header = listOf("diff --git ", "index ", "--- ", "+++ ")
+        return lines.take(first).filterNot { line -> header.any(line::startsWith) } + lines.drop(first)
+    }
+
+    /**
+     * A listed file's path in the diff's terms: git's numstat writes a rename as
+     * "old => new" or "dir/{old => new}/name".
+     */
+    fun newPath(path: String): String {
+        if (" => " !in path) return path
+        val braces = Regex("""\{[^{}]* => ([^{}]*)\}""")
+        return if (braces.containsMatchIn(path)) braces.replace(path) { it.groupValues[1] }.replace("//", "/")
+        else path.substringAfter(" => ")
+    }
+
+    /**
+     * Whether Sindri refused a merge only because the goal's check has not
+     * passed on this commit, which Merge anyway (force) skips. Its refusal says
+     * so, as the widget reads it; a check still running does not offer it.
+     */
+    fun mergeHeldByCheck(reason: String): Boolean = "merge anyway" in reason
 
     /** "+12 −3", or "binary". */
     fun fileChange(f: ReviewFile): String =

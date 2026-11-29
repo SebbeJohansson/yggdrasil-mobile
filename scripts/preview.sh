@@ -46,11 +46,12 @@ case "${1:-}" in
     # shots alerts     one screen: a test name in ScreenshotTest (ask, alerts,
     #                  messages, phoneTab, jobsTab, huginnTab, memory, chats,
     #                  chat, settings, tree, runes, boot, focusStrip, focusRecap,
-#                  health, promisesTab, today, performance, code), or home / aurora
+#                  health, promisesTab, today, performance, code), or home / aurora / review
     case "${2:-}" in
       "")     filter=(--tests '*ScreenshotTest') ;;
       home)   filter=(--tests '*.HomeScreenshotTest') ;;
       aurora) filter=(--tests '*.AuroraScreenshotTest') ;;
+      review) filter=(--tests '*.ReviewScreenshotTest') ;;
       *)      filter=(--tests "*.ScreenshotTest.$2") ;;
     esac
     start=$(date +%s)

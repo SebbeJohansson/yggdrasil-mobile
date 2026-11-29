@@ -339,7 +339,12 @@ merge are all the machine's, never the phone's. A goal's fresh check
 (`K/nodes/Check.kt`: the goal's `check` and `verifying` state,
 `POST /v1/goals/{id}/check`, ship with `force`, and `/v1/settings/verify` in
 `MachineVerifySettings`) is read and asked for again from the phone; the
-checking agent runs on the machine. A part's before/after picture pairs show
+checking agent runs on the machine. A part merges from the phone too
+(`POST /v1/agents/{id}/merge`, two presses). The review's `held` says
+beforehand that the goal check would refuse it, and `canForce` offers `force`
+as **Merge anyway**; with a Sindri that sends no `held`, its refusal offers
+it, as the widget's Review page does. `asked`, `report`, `notDone`, `tests`,
+`behind` and `omitted` are shown, and the diff is read file by file. A part's before/after picture pairs show
 in its branch review (`K/nodes/ShotsUi.kt`: the review's `screenshots`,
 paired by `view` in `GoalWork.shotRows`, each picture read from
 `GET /v1/agents/{id}/screenshots/{name}` with the machine's token and kept
