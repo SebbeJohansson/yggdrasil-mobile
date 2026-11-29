@@ -98,6 +98,24 @@ data class RepoFile(val path: String, val status: String, val added: Int, val re
 
 data class RepoCommit(val hash: String, val at: Instant, val subject: String)
 
+/**
+ * What one `/v1/complete` answer used, as claude said it: [tokensIn] is all
+ * the input, the cache's reads and writes included (as Sindri's ledger counts
+ * it), [costUsd] what it would cost on the API.
+ */
+data class BridgeUsage(
+    val tokensIn: Long,
+    val cacheRead: Long,
+    val cacheWrite: Long,
+    val tokensOut: Long,
+    val costUsd: Double,
+    /** Empty when claude didn't say. */
+    val model: String,
+)
+
+/** A `/v1/complete` answer: the text, and what it used; null from a bridge or claude that doesn't say. */
+data class BridgeAnswer(val text: String, val usage: BridgeUsage?)
+
 /** The bridge said no, with its reason. */
 class BridgeException(val status: Int, message: String) : IOException(message)
 
@@ -315,7 +333,10 @@ class BridgeClient(
     }
 
     /** One answer for the Claude provider (docs/claude-bridge.md). */
-    fun complete(body: JSONObject): String = call("POST", "/v1/complete", body, timeoutMs = 300_000).getString("text")
+    fun complete(body: JSONObject): String = answer(body).text
+
+    /** One answer for the Claude provider, with what it used when the bridge says. */
+    fun answer(body: JSONObject): BridgeAnswer = parseAnswer(call("POST", "/v1/complete", body, timeoutMs = 300_000))
 
     private fun session(o: JSONObject) = BridgeSession(
         id = o.getString("id"),
@@ -375,6 +396,24 @@ class BridgeClient(
         /** As the bridge's `signature`: method, path with its query, time, nonce and the body's SHA-256. */
         fun signature(key: String, method: String, path: String, stamp: String, nonce: String, body: ByteArray): String =
             hmac(key, listOf(method, path, stamp, nonce, hex(MessageDigest.getInstance("SHA-256").digest(body))).joinToString("\n"))
+
+        /**
+         * A `/v1/complete` answer. Its `usage` holds claude's own counts, where
+         * `input_tokens` is only the input not read from or written to the
+         * cache, so those two are added to it. Without `usage`, `costUsd` or
+         * `model` (a bridge from before them) there is no usage: nothing to count.
+         */
+        fun parseAnswer(o: JSONObject): BridgeAnswer {
+            val text = o.getString("text")
+            val u = o.optJSONObject("usage")
+            val cost = o.optDouble("costUsd", 0.0).takeIf { !it.isNaN() } ?: 0.0
+            val model = o.optString("model")
+            if (u == null && !o.has("costUsd") && model.isEmpty()) return BridgeAnswer(text, null)
+            fun n(k: String) = u?.optLong(k, 0L)?.coerceAtLeast(0L) ?: 0L
+            val read = n("cache_read_input_tokens")
+            val write = n("cache_creation_input_tokens")
+            return BridgeAnswer(text, BridgeUsage(n("input_tokens") + read + write, read, write, n("output_tokens"), cost, model))
+        }
 
         /** As the bridge's `proof`. */
         fun proof(key: String, nonce: String): String = hmac(key, "bridge\n$nonce")

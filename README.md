@@ -314,6 +314,18 @@ Each machine's other parts are asked the same way, each on its own port:
   all look, with its GitHub origin (so issues and cloud sessions work). Needs
   the machine's Yggdrasil to have the clone route (POST /v1/projects {repo}).
   Races, pictures and checks stay on the desktop.
+- **Usage:** each machine reached directly shows under Settings →
+  Machines how much of Claude's window and Copilot's month its Sindri has
+  counted ("Claude 42% of 5h window · Copilot 31 of 100 credits (Nov)";
+  the tokens or credits alone when no budget is set there, amber from 80%).
+  A goal's dialog ends with a **Usage** card: its total, Claude and Copilot
+  apart, each part, each feature that asked, input, output and cache, and
+  the models. An Ask chat that used Claude has a line under it with what it
+  used; a tap shows it all, from the machine's Sindri when a machine answers
+  the Ask tab, else from the phone. The phone's own Claude calls (through
+  the bridge) are sent to the first machine that answers, so they count in
+  its window too; offline, they wait. Details:
+  [docs/claude-usage-ledger.md](docs/claude-usage-ledger.md).
 - **The assistant:** Settings → Assistant → **Answered by** picks who
   answers the Ask tab: this phone, or a machine whose Norn is up, as the
   desktop dashboard's "Assistant: <machine>" picker. With a machine chosen,

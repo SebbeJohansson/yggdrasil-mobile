@@ -1379,7 +1379,31 @@ def complete(body: dict) -> dict:
         raise Refused(502, "claude failed: " + last_lines(out.stderr + out.stdout))
     if result.get("is_error"):
         raise Refused(502, "claude: " + str(result.get("result", "error"))[:300])
-    return {"text": result.get("result", "")}
+    return {"text": result.get("result", ""), **usage_of(result)}
+
+
+USAGE_KEYS = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+
+
+def usage_of(result: dict) -> dict:
+    """What an answer used, as `claude -p --output-format json` says it: its
+    tokens (claude's own names), what it would cost on the API and the model
+    (the first of modelUsage), for the app's usage table. Only what claude
+    said is passed on, so an older claude, or an app that doesn't read it,
+    is no worse off."""
+    out = {}
+    usage = result.get("usage")
+    if isinstance(usage, dict):
+        tokens = {k: int(usage[k]) for k in USAGE_KEYS if isinstance(usage.get(k), (int, float)) and not isinstance(usage.get(k), bool)}
+        if tokens:
+            out["usage"] = tokens
+    cost = result.get("total_cost_usd")
+    if isinstance(cost, (int, float)) and not isinstance(cost, bool):
+        out["costUsd"] = float(cost)
+    models = result.get("modelUsage")
+    if isinstance(models, dict) and models:
+        out["model"] = str(next(iter(models)))
+    return out
 
 
 # HTTP -----------------------------------------------------------------------

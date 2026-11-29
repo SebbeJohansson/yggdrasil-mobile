@@ -54,7 +54,7 @@ import io.github.sebbejohansson.yggdrasil.saga.SessionAsk
 import java.time.Instant
 
 /** One SQLite file for every part's state: `ygg.db`. Times are epoch millis. */
-class YggDatabase(context: Context) : SQLiteOpenHelper(context, "ygg.db", null, 11) {
+class YggDatabase(context: Context) : SQLiteOpenHelper(context, "ygg.db", null, 12) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -87,6 +87,7 @@ class YggDatabase(context: Context) : SQLiteOpenHelper(context, "ygg.db", null, 
         createFocus(db)
         createPromises(db)
         createPerf(db)
+        createUsage(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -101,6 +102,20 @@ class YggDatabase(context: Context) : SQLiteOpenHelper(context, "ygg.db", null, 
         if (oldVersion < 10) createPerf(db)
         // Version 11: chats can be pinned to the top of the Chats list.
         if (oldVersion in 4..10) db.execSQL("ALTER TABLE conversations ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
+        if (oldVersion < 12) createUsage(db)
+    }
+
+    // Version 12: the phone's own Claude calls, until a paired machine's Sindri has them.
+    private fun createUsage(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS usage (
+                ref TEXT PRIMARY KEY, at INTEGER NOT NULL, engine TEXT NOT NULL, model TEXT NOT NULL DEFAULT '',
+                session TEXT NOT NULL DEFAULT '', feature TEXT NOT NULL DEFAULT '',
+                tokens_in INTEGER NOT NULL DEFAULT 0, cache_read INTEGER NOT NULL DEFAULT 0, cache_write INTEGER NOT NULL DEFAULT 0,
+                tokens_out INTEGER NOT NULL DEFAULT 0, cost_usd REAL NOT NULL DEFAULT 0, sent INTEGER NOT NULL DEFAULT 0)""",
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS usage_sent ON usage(sent, at)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS usage_session ON usage(session)")
     }
 
     // Version 10: what the parts pull, for the Performance page. A week is kept.
@@ -229,6 +244,7 @@ class YggDatabase(context: Context) : SQLiteOpenHelper(context, "ygg.db", null, 
     val focus: FocusStore by lazy { SqliteFocusStore(this) }
     val promises: PromiseStore by lazy { SqlitePromiseStore(this) }
     val perf: PerfStore by lazy { SqlitePerfStore(this) }
+    val usage: UsageStore by lazy { SqliteUsageStore(this) }
 }
 
 private fun Cursor.str(c: String): String = getString(getColumnIndexOrThrow(c))
@@ -548,6 +564,45 @@ private class SqlitePerfStore(private val h: YggDatabase) : PerfStore {
 
     override fun deleteBefore(t: Instant) {
         h.writableDatabase.delete("perf", "at < ?", arrayOf(t.toEpochMilli().toString()))
+    }
+}
+
+private class SqliteUsageStore(private val h: YggDatabase) : UsageStore {
+    private fun Cursor.row() = UsageRow(
+        str("ref"), long("at"), str("engine"), str("model"), str("session"), str("feature"),
+        long("tokens_in"), long("cache_read"), long("cache_write"), long("tokens_out"),
+        getDouble(getColumnIndexOrThrow("cost_usd")), long("sent") == 1L,
+    )
+
+    override fun add(row: UsageRow) {
+        h.writableDatabase.insertWithOnConflict("usage", null, ContentValues().apply {
+            put("ref", row.ref); put("at", row.at); put("engine", row.engine); put("model", row.model)
+            put("session", row.session); put("feature", row.feature)
+            put("tokens_in", row.tokensIn); put("cache_read", row.cacheRead); put("cache_write", row.cacheWrite)
+            put("tokens_out", row.tokensOut); put("cost_usd", row.costUsd); put("sent", if (row.sent) 1 else 0)
+        }, SQLiteDatabase.CONFLICT_IGNORE)
+    }
+
+    override fun unsent(limit: Int) =
+        h.readableDatabase.query("usage", null, "sent = 0", null, null, null, "at ASC", "$limit").all { row() }
+
+    override fun markSent(refs: Collection<String>) {
+        if (refs.isEmpty()) return
+        val db = h.writableDatabase
+        db.beginTransaction()
+        try {
+            refs.forEach { db.update("usage", ContentValues().apply { put("sent", 1) }, "ref = ?", arrayOf(it)) }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    override fun forSession(session: String) =
+        h.readableDatabase.query("usage", null, "session = ?", arrayOf(session), null, null, "at ASC").all { row() }
+
+    override fun deleteSentBefore(at: Long) {
+        h.writableDatabase.delete("usage", "sent = 1 AND at < ?", arrayOf(at.toString()))
     }
 }
 

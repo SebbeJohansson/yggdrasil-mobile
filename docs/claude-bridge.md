@@ -117,7 +117,18 @@ on the port never gets one. Errors are `{ "error": "…" }` with a non-2xx code.
 | `POST /v1/local/{name}/prompt {text}` / `choose {question, key, label}` / `keys {keys}` / `stop` | types a message; picks a dialog's choice while that dialog still shows; presses esc etc.; closes the workspace (the session stays, ended, with its worktree) | `{ok}` |
 | `POST /v1/local/{name}/remove` | an ended session: removes its worktree and its local `ygg/` branch (never the branch on GitHub). 409 while that would lose work: changes not committed, or commits not pushed | `{ok}` |
 | `GET /v1/repos` | repos to offer when starting a session, most recently used first: those of your local and cloud sessions, the phone's checkouts, then (with a GitHub token) every repo it can read, from GitHub's `/user/repos`, kept 10 minutes | `{repos: [{repo, at, source, branch}]}` |
-| `POST /v1/complete {system, maxOutputTokens, messages}` | the messages as one prompt, `claude -p --output-format json` with no tools, in an empty folder | `{text}` |
+| `POST /v1/complete {system, maxOutputTokens, messages}` | the messages as one prompt, `claude -p --output-format json` with no tools, in an empty folder | `{text, usage?, costUsd?, model?}` (below) |
+
+**What an answer used.** `/v1/complete` also passes on what claude said
+the answer used, when it said it: `usage` with claude's own
+`input_tokens` (the uncached input only), `output_tokens`,
+`cache_read_input_tokens` and `cache_creation_input_tokens`; `costUsd`, its
+`total_cost_usd` (what it would cost on the API); and `model`, the first
+model in its `modelUsage`. Each is left out when claude didn't say, and an
+app that doesn't read them is no worse off; an older bridge sends `{text}`
+only, and the app then records nothing. The app keeps each answer's use in
+its usage table and sends it to a paired machine's Sindri (`POST
+/v1/usage`), so it counts in that machine's Claude window.
 
 Local sessions run Claude Code interactively in herdr (https://herdr.dev), as
 the desktop's Sindri does: one headless `herdr server` per account (its socket at a short

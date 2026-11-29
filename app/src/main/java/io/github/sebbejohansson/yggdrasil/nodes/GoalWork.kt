@@ -34,6 +34,8 @@ data class AgentDetail(
     val lastError: String?,
     val remoteUrl: String?,
     val usageLimited: Boolean,
+    /** A Copilot agent's AI credits so far; null for a Claude agent, or a Sindri that doesn't say. */
+    val copilotCredits: Double? = null,
 ) {
     /** Busy now: a reply waits for the turn (sent with queue). */
     val working: Boolean get() = status == "working" || status == "starting"
@@ -97,6 +99,7 @@ object GoalWork {
             lastError = o.str("lastError"),
             remoteUrl = o.str("remoteUrl"),
             usageLimited = o.optBoolean("usageLimited"),
+            copilotCredits = if (o.has("copilotCredits") && !o.isNull("copilotCredits")) o.optDouble("copilotCredits").takeIf { !it.isNaN() } else null,
         )
     }
 

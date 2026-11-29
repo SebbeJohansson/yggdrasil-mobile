@@ -45,6 +45,11 @@ data class LlmRequest(
     val side: Boolean = false,
     /** What it's for, for the Performance page: chat, memory, promises, names, huginn, jobs. */
     val purpose: String = "chat",
+    /**
+     * The Ask chat it is for (`phone-<conversation id>`, NornChat.session),
+     * for the usage table; null for anything else.
+     */
+    val session: String? = null,
 ) {
     init {
         require(messages.isNotEmpty()) { "a request needs at least one message" }

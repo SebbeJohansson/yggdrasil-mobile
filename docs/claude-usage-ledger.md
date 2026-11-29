@@ -1,75 +1,55 @@
-# Claude usage ledger (planned)
+# Claude and Copilot usage
 
-**Not built.** This describes a feature to build later: a page in the app
-showing how much Claude the desktop has used. No app code exists for it yet.
+The desktop's Sindri keeps the ledger: every agent turn, every
+`POST /v1/complete` call and every call a paired device reports, for Claude
+and Copilot alike, with tokens (input with its cache reads and writes,
+output, reasoning), cost (Claude's API-equivalent dollars, Copilot's AI
+credits), model, and who asked (goal, agent, Ask conversation, feature,
+device). The phone reads it from a machine reached directly, and reports its
+own Claude calls to it so they count in that machine's Claude window.
 
-The desktop's Sindri keeps a ledger: it records every agent turn and every
-`POST /v1/complete` call (tokens in, tokens out, cost). The phone would read
-the totals from Sindri and show them. The phone keeps no ledger of its own:
-its Claude calls go through the bridge and are not counted by Sindri
-([desktop-parity.md](desktop-parity.md), Sindri).
+Desktop side: `api/sindri.yaml` (`/v1/usage`, `UsageTotal`, `UsageEntry`)
+and `sindri/usage.go`.
 
-## What it would show
+## What the phone shows
 
-- **Window share:** a bar for the rolling window (5 hours by default): tokens
-  used against the budget, as a percent. No budget set means no bar, only the
-  token count.
-- **Totals:** calls, tokens in, tokens out and cost in USD, for the period.
-- **By day:** one row per day, newest first.
-- **By goal:** one row per goal, and one for work with no goal.
-- **By caller:** `agent` (Sindri's agents), `norn` (chat), `norn:<feature>`
-  (a Norn feature, once Norn sends one).
-- **The `claude-usage` warning:** Gjallar raises it (severity warning) when
-  the window share reaches 0.8 and resolves it below that. The phone already
-  shows desktop alerts the way Gjallar's own are shown; the ledger page would
-  also show the share itself.
+- **A goal's Usage card** (the goal dialog, under its parts): the total with
+  its cache reads and writes, Claude and Copilot apart, each part's agent,
+  each feature that asked (agents, Norn's features, devices), and each
+  model. `GET /v1/usage?goal=<id>`, read on opening and every 30 seconds;
+  left out when Sindri doesn't answer it (an older Yggdrasil). A Copilot
+  part also says its credits so far (the agent's `copilotCredits`).
+- **An Ask chat's usage line**, under the chat: "Claude · 3 calls · 12k in ·
+  2k out · $0.05"; a tap shows it all. From the machine's Sindri
+  (`GET /v1/usage?session=phone-<chat id>`) when a machine answers the Ask
+  tab, else (or when that Sindri has none to give) from the phone's own
+  table. Nothing shows before the chat used any.
+- **The meter** in Settings → Connection → Machines, per machine: "Claude
+  42% of 5h window · Copilot 31 of 100 credits (Nov)"; with no budget set
+  there, the tokens or credits alone. Amber from 80% of either budget.
 
-## Where the data comes from
+## What the phone records and sends
 
-Sindri on the desktop, with the owner token as `Authorization: Bearer`, over
-the same route the phone already uses to reach Sindri.
+- **The bridge** passes on what `claude -p --output-format json` said an
+  answer used: `usage` (claude's own token names), `costUsd` and `model`
+  ([claude-bridge.md](claude-bridge.md)). An older bridge leaves them out and
+  nothing is recorded.
+- **The `usage` table** (`core/Usage.kt`, database version 12): one row per
+  answer, written by `ClaudeBridgeProvider`: `ref` (a UUID), `at`, engine
+  `claude`, model, session (`phone-<chat id>` for an Ask chat, the same one a
+  machine's Norn keeps the conversation under), feature (the request's
+  purpose: chat, jobs, huginn…), tokens in (cache included), cache read and
+  written, tokens out, cost, and `sent`. Sent rows are kept 90 days.
+- **Sending** (`MachineService`): rows not sent yet go to the first machine in
+  the list that answers and is not a work machine, as `POST /v1/usage
+  {device, entries}` with the phone's name as Mímir knows it (`SagaSettings.device`, "phone" by default),
+  500 at a time, marked sent once Sindri answers 200. It runs after each
+  read of the machines (the Code tab, Inbox, Settings) and in the watchers'
+  round every 15 minutes. Offline or refused, the rows wait; a ref sent twice
+  counts once there. An older Sindri (404, 405) is left alone for an hour.
 
-    GET /v1/usage?since=<2026-11-01 | RFC3339 | epoch ms>
+## Not built
 
-`since` is optional; the default is the last 7 days. `503` means the
-ledger is off on the desktop. A missing `SINDRI_USAGE_BUDGET` is not an error:
-it only sets `budget` and `share` to `0`.
-
-Response:
-
-```json
-{
-  "since": 1700000000000,
-  "total":    {"key": "total", "calls": 12, "tokensIn": 9000, "tokensOut": 1200, "costUsd": 1.25},
-  "byDay":    [{"key": "2026-11-23", "calls": 5, "tokensIn": 4000, "tokensOut": 500, "costUsd": 0.5}],
-  "byGoal":   [{"key": "42", "calls": 3, "tokensIn": 2000, "tokensOut": 300, "costUsd": 0.3}],
-  "byCaller": [{"key": "agent", "calls": 7, "tokensIn": 6000, "tokensOut": 800, "costUsd": 0.9}],
-  "window":   {"hours": 5, "tokens": 650, "budget": 1000, "share": 0.65}
-}
-```
-
-- Every list item and `total` is a `UsageTotal`: `key`, `calls`, `tokensIn`,
-  `tokensOut`, `costUsd`.
-- `since` is epoch milliseconds, whatever form the request used.
-- `byDay` keys are dates, newest first. `byGoal` keys are the goal id as
-  text; `""` means no goal. `byCaller` keys are `agent`, `norn` or
-  `norn:<feature>`.
-- `window.share` is `tokens / budget`, `0` when `budget` is `0` (unset).
-
-Desktop side: `api/sindri.yaml` (`/v1/usage`, `UsageTotal`) and
-`sindri/usage.go`. The desktop also has `ygg usage [--since D] [--json]`.
-
-## Not built on the desktop either
-
-- A Dellingr job that pauses low-priority agents while `claude-usage` is open.
-- Norn sending `feature` on `/v1/complete` calls, so `norn:<feature>` rows
-  don't exist yet.
-
-## Building it
-
-1. Add `GET /v1/usage` to the Sindri client in `saga/` (parse into a data
-   class; keep the parsing apart from Android calls so it gets a unit test).
-2. Add a usage page next to Health and Performance (`parts/`), using the
-   HUD components in `ui/`.
-3. Update README.md (the page) and docs/desktop-parity.md (Sindri), and add
-   a screenshot under `docs/screenshots`.
+- A page of its own with the last week by day, goal and caller (the data is
+  there: `GET /v1/usage` without a goal or session).
+- Copilot on the phone: the phone only calls Claude.

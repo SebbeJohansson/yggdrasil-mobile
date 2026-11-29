@@ -270,7 +270,10 @@ own.
 - `/v1/complete` with privacy levels
 - your prompts, kept
 - `/v1/sessions/recent` and the heatmap
-- the Claude usage ledger and `GET /v1/usage` (planned: [claude-usage-ledger.md](claude-usage-ledger.md))
+- a usage ledger of its own: the phone keeps only its own Claude calls, in a
+  table, until a paired machine's Sindri takes them (`POST /v1/usage`), and
+  reads that machine's ledger (`GET /v1/usage`) for goals, chats and the
+  Settings meter ([claude-usage-ledger.md](claude-usage-ledger.md))
 - merged goals
 - a goal's why
 - the night shift and self-repair

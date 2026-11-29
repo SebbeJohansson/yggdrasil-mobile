@@ -33,6 +33,7 @@ import io.github.sebbejohansson.yggdrasil.ui.hudPanel
  * Settings → Connection → Machines: the machines the Code tab reaches
  * directly over the tailnet, each with its tailnet name and its owner token
  * (Yggdrasil's docs/tailscale.md). A token is never shown again once saved.
+ * Under each, its Sindri's Claude window and Copilot month (Usage.meter).
  */
 @Composable
 fun MachinesSettings(vm: CodeViewModel) {
@@ -40,7 +41,12 @@ fun MachinesSettings(vm: CodeViewModel) {
     var list by remember { mutableStateOf(vm.machineList()) }
     var editing by remember { mutableStateOf<Machine?>(null) }
     var adding by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { runCatching { vm.refreshMachines() } }
+    // Each machine's Claude window and Copilot month, read once the machines are: never a work machine's.
+    var meters by remember { mutableStateOf(mapOf<String, UsageReport>()) }
+    LaunchedEffect(Unit) {
+        runCatching { vm.refreshMachines() }
+        meters = vm.machineUsage()
+    }
 
     Column(Modifier.fillMaxWidth().hudPanel().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
@@ -65,6 +71,9 @@ fun MachinesSettings(vm: CodeViewModel) {
                         }
                         val warn = status != null && (status.refused || status.error != null || Machines.needsLook(status, s.latest))
                         Text(line, style = HudText.meta.copy(color = if (warn) Hud.amber else Hud.overlay2))
+                        meters[machine.id]?.takeIf { status?.refused != true }?.let { r ->
+                            Usage.meter(r).ifEmpty { null }?.let { Text(it, style = HudText.meta.copy(color = if (Usage.high(r)) Hud.amber else Hud.overlay2)) }
+                        }
                     }
                     HudButton("Edit", { editing = machine }, kind = HudButtonKind.SMALL, modifier = Modifier.padding(end = 6.dp))
                     HudButton("Remove", { vm.removeMachine(machine.id); list = list.filter { it.id != machine.id } }, kind = HudButtonKind.SMALL)

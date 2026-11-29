@@ -80,6 +80,22 @@ open class MachineClient(private val machine: Machine, private val token: String
         return JSONObject(call("norn", "POST", "/v1/ask", body, timeoutMs = 60_000)).optString("answer")
     }
 
+    /**
+     * Claude and Copilot usage there (Sindri's GET /v1/usage): one goal's or
+     * one Ask conversation's whole, or the last week's; with the Claude
+     * window and Copilot's month either way.
+     */
+    fun usage(goal: Long? = null, session: String? = null): UsageReport =
+        Usage.parse(call("sindri", "GET", Usage.path(goal, session), timeoutMs = 15_000))
+
+    /**
+     * Calls this phone made to Claude itself, so they count there (POST
+     * /v1/usage); at most 500. A Sindri from before it answers 404 or 405
+     * (Usage.unsupported). The number Sindri took.
+     */
+    fun reportUsage(device: String, rows: List<io.github.sebbejohansson.yggdrasil.core.UsageRow>): Int =
+        JSONObject(call("sindri", "POST", "/v1/usage", Usage.postBody(device, rows), timeoutMs = 15_000)).optInt("received")
+
     /** Its goals (Sindri's GET /v1/goals). */
     fun goals(): List<MachineGoal> = Goals.parse(call("sindri", "GET", "/v1/goals"))
 

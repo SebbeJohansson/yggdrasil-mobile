@@ -51,6 +51,10 @@ data class ChatUiState(
     val namesOffUntil: Long = 0,
     /** The machine whose Norn answers the Ask tab, by name; null when this phone does. */
     val answeredBy: String? = null,
+    /** What the open chat used of Claude (and Copilot, on a machine); null before it used any. */
+    val usage: io.github.sebbejohansson.yggdrasil.nodes.UsageReport? = null,
+    /** Where [usage] was read: "VPS's Sindri" or "this phone". */
+    val usageFrom: String? = null,
 ) {
     val busy get() = pending != null
 }
@@ -91,6 +95,8 @@ class ChatViewModel(
     private val settings: NornSettings,
     /** Your machines reached directly: one of them may answer instead of the phone. */
     private val machines: io.github.sebbejohansson.yggdrasil.nodes.MachineService? = null,
+    /** The phone's own Claude calls, for the usage line of a chat this phone answered. */
+    private val usage: io.github.sebbejohansson.yggdrasil.core.UsageStore? = null,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(
@@ -192,7 +198,7 @@ class ChatViewModel(
             try {
                 chat.ask(question, privacy)
                 _state.update { it.copy(conversationId = chat.conversationId) }
-                val session = "phone-${chat.conversationId ?: 0}"
+                val session = NornChat.session(chat.conversationId ?: 0)
                 answer = machines.askNorn(machineId, question, session)
                 chat.answered(answer)
                 showChat()
@@ -291,6 +297,31 @@ class ChatViewModel(
             )
         }
         viewModelScope.launch { _state.update { it.copy(conversations = chat.conversations()) } }
+        refreshUsage()
+    }
+
+    /**
+     * The open chat's usage: from the machine's Sindri when a machine answers
+     * the Ask tab (its Norn's calls, and the phone's own once sent there),
+     * else from the phone's own table; the phone's table too when that
+     * machine's Sindri has no usage to give.
+     */
+    private fun refreshUsage() = viewModelScope.launch {
+        val id = chat.conversationId
+        if (id == null) {
+            _state.update { it.copy(usage = null, usageFrom = null) }
+            return@launch
+        }
+        val session = NornChat.session(id)
+        val machineId = settings.answeredBy
+        val fromMachine = if (machineId != null && machines != null) machines.on(machineId) { it.usage(session = session) }.getOrNull() else null
+        val (report, from) = if (fromMachine != null) {
+            fromMachine to "${machines?.machines()?.firstOrNull { it.id == machineId }?.label ?: machineId}'s Sindri"
+        } else {
+            val rows = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { usage?.forSession(session) }.getOrNull() }.orEmpty()
+            io.github.sebbejohansson.yggdrasil.nodes.Usage.local(rows) to "this phone"
+        }
+        if (chat.conversationId == id) _state.update { it.copy(usage = report.takeIf { r -> r.total.calls > 0 }, usageFrom = from) }
     }
 
     private suspend fun refreshMemory() {
@@ -300,7 +331,7 @@ class ChatViewModel(
     companion object {
         fun factory(c: AppContainer): ViewModelProvider.Factory = viewModelFactory {
             initializer {
-                ChatViewModel(c.llm, c.localLlm, c.defaultModel, c.modelDownloads, c.nornChat, c.brain, c.embedder, c.nornSettings, c.machines)
+                ChatViewModel(c.llm, c.localLlm, c.defaultModel, c.modelDownloads, c.nornChat, c.brain, c.embedder, c.nornSettings, c.machines, c.usage)
             }
         }
     }

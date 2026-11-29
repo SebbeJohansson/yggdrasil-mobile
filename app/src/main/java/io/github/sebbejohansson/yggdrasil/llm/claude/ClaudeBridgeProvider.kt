@@ -1,5 +1,7 @@
 package io.github.sebbejohansson.yggdrasil.llm.claude
 
+import io.github.sebbejohansson.yggdrasil.core.UsageRow
+import io.github.sebbejohansson.yggdrasil.core.UsageStore
 import io.github.sebbejohansson.yggdrasil.llm.LlmProvider
 import io.github.sebbejohansson.yggdrasil.llm.LlmRequest
 import io.github.sebbejohansson.yggdrasil.llm.LlmRole
@@ -12,6 +14,7 @@ import kotlinx.coroutines.flow.flowOn
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.util.UUID
 
 /**
  * Claude, through the Claude Code CLI running on this phone (Android's Linux
@@ -23,8 +26,17 @@ import java.io.IOException
  *
  * The text leaves the phone, so the router only uses this for requests marked
  * [io.github.sebbejohansson.yggdrasil.llm.Privacy.MAY_LEAVE_DEVICE].
+ *
+ * Each answer's use (tokens, cost, model) goes into [usage], when the bridge
+ * says it, so a paired machine's Sindri can count the phone's calls in its
+ * Claude window and the Ask tab can show what a chat used.
  */
-class ClaudeBridgeProvider(private val bridge: BridgeClient) : LlmProvider {
+class ClaudeBridgeProvider(
+    private val bridge: BridgeClient,
+    /** The usage table; a function, as the app's database is made after the provider. */
+    private val usage: () -> UsageStore? = { null },
+    private val now: () -> Long = System::currentTimeMillis,
+) : LlmProvider {
 
     override val id = "claude-bridge"
     override val displayName = "Claude (Claude Code bridge)"
@@ -59,6 +71,19 @@ class ClaudeBridgeProvider(private val bridge: BridgeClient) : LlmProvider {
                     },
                 ),
             )
-        emit(bridge.complete(body))
+        val answer = bridge.answer(body)
+        usage()?.let { store -> row(request, answer.usage, now(), UUID.randomUUID().toString())?.let { runCatching { store.add(it) } } }
+        emit(answer.text)
     }.flowOn(Dispatchers.IO)
+
+    companion object {
+        /** The usage table's row for one answer; null when the bridge said nothing of what it used. */
+        fun row(request: LlmRequest, used: BridgeUsage?, at: Long, ref: String): UsageRow? = used?.let {
+            UsageRow(
+                ref = ref, at = at, engine = "claude", model = it.model,
+                session = request.session.orEmpty(), feature = request.purpose,
+                tokensIn = it.tokensIn, cacheRead = it.cacheRead, cacheWrite = it.cacheWrite, tokensOut = it.tokensOut, costUsd = it.costUsd,
+            )
+        }
+    }
 }

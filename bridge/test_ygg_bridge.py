@@ -42,7 +42,10 @@ if cloud and a[0] == "-p":
     print(json.dumps({"ok": ok, "session_id": sid, "url": "https://claude.ai/code/" + sid} if ok else {"ok": False, "session_id": sid, "error": "not found"}))
     sys.exit(0)
 if a[0] == "-p":
-    print(json.dumps({"type": "result", "is_error": False, "result": "echo: " + a[-1][-40:], "argv": a}))
+    print(json.dumps({"type": "result", "is_error": False, "result": "echo: " + a[-1][-40:], "argv": a,
+                      "total_cost_usd": 0.0123,
+                      "usage": {"input_tokens": 12, "output_tokens": 34, "cache_read_input_tokens": 1000, "cache_creation_input_tokens": 200, "service_tier": "standard"},
+                      "modelUsage": {"claude-test-model": {"inputTokens": 12}}}))
     sys.exit(0)
 sys.exit(3)
 '''
@@ -573,6 +576,14 @@ class BridgeTest(unittest.TestCase):
         status, body = self.call("POST", "/v1/complete", {"system": "Be brief.", "messages": [{"role": "user", "text": "What is Ygg?"}]})
         self.assertEqual(200, status, body)
         self.assertEqual("echo: What is Ygg?", body["text"])
+        # What it used rides along, for the app's usage table.
+        self.assertEqual({"input_tokens": 12, "output_tokens": 34, "cache_read_input_tokens": 1000, "cache_creation_input_tokens": 200}, body["usage"])
+        self.assertEqual(0.0123, body["costUsd"])
+        self.assertEqual("claude-test-model", body["model"])
+
+    def test_usage_is_left_out_when_claude_does_not_say(self):
+        self.assertEqual({}, self.b.usage_of({"result": "hi"}))
+        self.assertEqual({"usage": {"output_tokens": 3}}, self.b.usage_of({"usage": {"output_tokens": 3, "input_tokens": "x"}, "total_cost_usd": True, "modelUsage": {}}))
 
 
 if __name__ == "__main__":

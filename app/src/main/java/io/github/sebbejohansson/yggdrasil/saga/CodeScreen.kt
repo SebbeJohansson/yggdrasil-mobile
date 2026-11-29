@@ -143,6 +143,12 @@ class CodeViewModel(
     /** The machines reached directly, read again: the Code tab does this every few seconds while it shows. */
     suspend fun refreshMachines() = machines.refresh()
 
+    /** Each machine's Claude window and Copilot month, for Settings → Machines; never a work machine's. */
+    suspend fun machineUsage(): Map<String, io.github.sebbejohansson.yggdrasil.nodes.UsageReport> = machines.status.value
+        .filter { it.health != null && !it.refused }
+        .mapNotNull { m -> machines.on(m.machine.id) { it.usage() }.getOrNull()?.let { m.machine.id to it } }
+        .toMap()
+
     /** The newest Yggdrasil release asked of GitHub now, and every machine read again; null when GitHub did not answer. */
     suspend fun checkForUpdates(): String? = machines.checkForUpdates()
 

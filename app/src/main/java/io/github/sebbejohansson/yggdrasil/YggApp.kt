@@ -129,6 +129,9 @@ class AppContainer(private val app: Application) {
     /** What the parts pull: model calls, loop rounds, bytes. For the Performance page. */
     val perf by lazy { Perf(db.perf) }
 
+    /** The phone's own Claude calls, until a paired machine's Sindri has them (nodes/MachineService.kt). */
+    val usage: io.github.sebbejohansson.yggdrasil.core.UsageStore get() = db.usage
+
     // Models
     val modelStore = ModelStore(app)
     val modelDownloader = ModelDownloader(modelStore)
@@ -150,7 +153,7 @@ class AppContainer(private val app: Application) {
      * local model before anything leaves the phone, or nothing is sent.
      */
     val claudeBridge = NameGuard(
-        inner = ClaudeBridgeProvider(bridge),
+        inner = ClaudeBridgeProvider(bridge, usage = { db.usage }),
         finder = NameFinder { text ->
             NameAnswers.chunks(text).flatMap { chunk ->
                 val raw = perf.time("model", "names", localLlm.displayName) {
@@ -298,6 +301,8 @@ class AppContainer(private val app: Application) {
         if (plan.lastRunAt == null || java.time.Duration.between(plan.lastRunAt, java.time.Instant.now()) >= Parts.LOKI_PLAN.second) {
             loops.run(Parts.LOKI_PLAN.first, Parts.LOKI_PLAN.second) { loki.plan() }
         }
+        // The phone's own Claude calls to a machine's Sindri, so they count in its window; quiet when there are none.
+        runCatching { machines.reportUsage() }
         // Ratatoskr last, so it sees this round's loops.
         loops.run(Parts.RATATOSKR_CHECK.first, Parts.RATATOSKR_CHECK.second) { watchdog.round() }
     }
@@ -314,6 +319,7 @@ class AppContainer(private val app: Application) {
         machineSettings,
         me = { sagaSettings.device },
         latestRelease = { force -> latestYggRelease.get(force) },
+        usage = { db.usage },
     )
 
     @OptIn(FlowPreview::class)

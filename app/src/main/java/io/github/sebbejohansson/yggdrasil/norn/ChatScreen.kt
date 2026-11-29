@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -37,6 +38,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.sebbejohansson.yggdrasil.llm.LlmRole
 import io.github.sebbejohansson.yggdrasil.llm.ProviderStatus
 import io.github.sebbejohansson.yggdrasil.model.DownloadState
+import io.github.sebbejohansson.yggdrasil.nodes.Usage
+import io.github.sebbejohansson.yggdrasil.nodes.UsageDialog
 import io.github.sebbejohansson.yggdrasil.ui.Hud
 import io.github.sebbejohansson.yggdrasil.ui.HudButton
 import io.github.sebbejohansson.yggdrasil.ui.HudButtonKind
@@ -63,6 +66,7 @@ fun ChatScreen(vm: ChatViewModel, onSettings: () -> Unit = {}) {
             Header(s, onChats = { vm.refreshChats(); page = NornPage.CHATS }, onMemory = { page = NornPage.MEMORY }, onNew = vm::newChat)
             SetupNotice(s, onSettings)
             Transcript(s, Modifier.weight(1f))
+            UsageLine(s)
             s.error?.let {
                 Text(
                     it,
@@ -76,6 +80,24 @@ fun ChatScreen(vm: ChatViewModel, onSettings: () -> Unit = {}) {
 }
 
 enum class NornPage { CHAT, CHATS, MEMORY }
+
+/**
+ * What the open chat used, in one line ("Claude · 3 calls · 12k in · 2k out ·
+ * $0.05"); a tap shows it all. Read from the machine's Sindri when a machine
+ * answers, else from the phone's own table; nothing shows before any use.
+ */
+@Composable
+private fun UsageLine(s: ChatUiState) {
+    val r = s.usage ?: return
+    val line = Usage.chatLine(r) ?: return
+    var open by rememberSaveable { mutableStateOf(false) }
+    Text(
+        line,
+        style = HudText.meta,
+        modifier = Modifier.fillMaxWidth().clickable { open = true }.padding(horizontal = 16.dp, vertical = 2.dp),
+    )
+    if (open) UsageDialog("What this chat used", "from ${s.usageFrom ?: "this phone"}", r, onDismiss = { open = false })
+}
 
 @Composable
 private fun Header(s: ChatUiState, onChats: () -> Unit, onMemory: () -> Unit, onNew: () -> Unit) {

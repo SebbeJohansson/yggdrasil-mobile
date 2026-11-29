@@ -61,7 +61,7 @@ class NornChat(
         val id = conversationId ?: withContext(io) { store.create(ChatTitle.of(question), now()) }.also { conversationId = it }
         withContext(io) { store.append(id, line, now()) }
         lines = lines + line
-        return LlmRequest(messages = lines.map { it.toLlm() }, system = SYSTEM, tier = LlmTier.LARGE, privacy = privacy)
+        return LlmRequest(messages = lines.map { it.toLlm() }, system = SYSTEM, tier = LlmTier.LARGE, privacy = privacy, session = session(id))
     }
 
     /** Keeps Norn's answer, whole or as far as it got. */
@@ -80,6 +80,12 @@ class NornChat(
         const val SYSTEM = """You are Yggdrasil, a personal assistant that runs on the user's phone.
 Answer briefly and plainly. Say so when you don't know.
 A message may start with notes from your memory of the user. Use them when they help; never repeat them back unasked."""
+
+        /**
+         * A chat's session, the same whoever answers: a machine's Norn keeps the
+         * conversation under it, and the usage ledgers (the phone's and Sindri's) count by it.
+         */
+        fun session(conversationId: Long) = "phone-$conversationId"
 
         fun memoryNote(memories: List<Memory>) =
             "(From your memory of the user, use only if it helps:\n" + memories.joinToString("\n") { "- ${it.text}" } + ")"

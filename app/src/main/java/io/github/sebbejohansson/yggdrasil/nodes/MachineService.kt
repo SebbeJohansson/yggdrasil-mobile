@@ -1,5 +1,6 @@
 package io.github.sebbejohansson.yggdrasil.nodes
 
+import io.github.sebbejohansson.yggdrasil.core.UsageStore
 import io.github.sebbejohansson.yggdrasil.saga.AskState
 import io.github.sebbejohansson.yggdrasil.saga.Asked
 import io.github.sebbejohansson.yggdrasil.saga.DeviceSessions
@@ -12,8 +13,12 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.CoroutineContext
 
 /**
@@ -31,6 +36,8 @@ class MachineService(
     private val clientFor: (Machine, String) -> MachineClient = ::MachineClient,
     /** The newest Yggdrasil release's tag, or null when unknown (nodes/YggReleases.kt); true asks GitHub now. */
     private val latestRelease: (Boolean) -> String? = { null },
+    /** The phone's own Claude calls (core/Usage.kt), sent to a machine's Sindri so they count there. */
+    private val usage: () -> UsageStore? = { null },
 ) {
     private val _latest = MutableStateFlow<String?>(null)
     /** The newest Yggdrasil release, to say which machines are behind it. */
@@ -81,6 +88,62 @@ class MachineService(
         _alerts.value = reads.flatMap { it.alerts }
         _alertsFrom.value = reads.filter { it.alertsRead }.map { it.status.machine.id }.toSet()
         _goals.value = reads.mapNotNull { r -> r.goals?.let { r.status.machine.id to it } }.toMap()
+        // The phone's own Claude calls go to the first machine that answered and is not a work machine.
+        val usageTo = reads.firstOrNull { it.status.health != null && !it.status.refused }?.status?.machine
+        if (usageTo != null) runCatching { sendUsage(usageTo) }
+    }
+
+    /** Machines whose Sindri has no POST /v1/usage yet, and when to ask again. */
+    private val usageLater = ConcurrentHashMap<String, Instant>()
+    private val usageLock = Mutex()
+
+    /**
+     * The watchers' round (every 15 minutes, in the background): the phone's
+     * own Claude calls that no machine has yet go to the first machine in the
+     * list that answers and is not a work machine. Nothing is asked of any
+     * machine while there is nothing to send.
+     */
+    suspend fun reportUsage() = withContext(io) {
+        val store = usage() ?: return@withContext
+        if (store.unsent(1).isEmpty()) return@withContext
+        for (machine in settings.list()) {
+            val health = runCatching { clientFor(machine, settings.token(machine.id)).health() }.getOrNull() ?: continue
+            if (health.work) continue
+            runCatching { sendUsage(machine) }
+            return@withContext
+        }
+    }
+
+    /**
+     * Sends the rows not sent yet to [machine]'s Sindri, 500 at a time, each
+     * marked sent once Sindri took it (a ref sent twice counts once there, so
+     * a batch lost on the way is simply sent again). Offline or refused, they
+     * wait for the next read. A Sindri from before the route (404, 405) is
+     * not asked again for an hour, and says nothing: the rows wait for an
+     * upgrade. One send at a time: the Code tab and the watchers both read.
+     */
+    private fun sendUsage(machine: Machine) {
+        val store = usage() ?: return
+        if (!usageLock.tryLock()) return
+        try {
+            val now = clock.instant()
+            if (usageLater[machine.id]?.isAfter(now) == true) return
+            val client = clientFor(machine, settings.token(machine.id))
+            while (true) {
+                val rows = runCatching { store.unsent(Usage.MAX_BATCH) }.getOrDefault(emptyList())
+                if (rows.isEmpty()) break
+                val failed = runCatching { client.reportUsage(me(), rows) }.exceptionOrNull()
+                if (failed != null) {
+                    if (Usage.unsupported(failed.message)) usageLater[machine.id] = now.plus(USAGE_RETRY)
+                    return
+                }
+                store.markSent(rows.map { it.ref })
+                if (rows.size < Usage.MAX_BATCH) break
+            }
+            runCatching { store.deleteSentBefore(now.minus(USAGE_KEPT).toEpochMilli()) }
+        } finally {
+            usageLock.unlock()
+        }
     }
 
     private val _alertsFrom = MutableStateFlow<Set<String>>(emptySet())
@@ -192,6 +255,14 @@ class MachineService(
     }
 
     fun save(machine: Machine, token: String) = settings.save(machine, token)
+
+    private companion object {
+        /** How long a Sindri without POST /v1/usage is left alone. */
+        val USAGE_RETRY: Duration = Duration.ofHours(1)
+
+        /** How long the phone keeps rows a machine has: the Ask tab's line reads them for chats the phone answered. */
+        val USAGE_KEPT: Duration = Duration.ofDays(90)
+    }
 
     fun remove(id: String) {
         settings.remove(id)

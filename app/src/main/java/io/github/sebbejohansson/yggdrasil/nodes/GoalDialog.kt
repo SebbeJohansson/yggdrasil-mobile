@@ -60,7 +60,8 @@ private const val DIFF_LINES = 400
  * you for (questions to answer, a tool to allow), a reply box, its branch
  * to review (its before/after screenshots too) with Merge and Open PR, Restart, its fresh check with Check
  * again, and the goal's Start, Resume, Ship (or Ship anyway past a check),
- * Approve, Stop shipping, Close and Reopen.
+ * Approve, Stop shipping, Close and Reopen; last, what it used of Claude and
+ * Copilot (GoalUsageCard).
  */
 @Composable
 fun GoalDialog(d: DeviceSessions, goalId: Long, vm: CodeViewModel, onRead: (ReadTarget) -> Unit, onDismiss: () -> Unit) {
@@ -119,6 +120,7 @@ fun GoalDialog(d: DeviceSessions, goalId: Long, vm: CodeViewModel, onRead: (Read
                 goal.parts.forEach { p ->
                     PartCard(d, goal, p, vm, shots, focus = p.agent == goal.nextAgent, onRead = onRead, act = ::act)
                 }
+                if (goal.parts.isNotEmpty()) GoalUsageCard(d, goal, vm)
             }
         }
     }
@@ -332,6 +334,7 @@ private fun PartCard(
         val a = agent
         a?.lastError?.let { Text(it, style = HudText.meta.copy(color = Hud.amber), maxLines = 4, overflow = TextOverflow.Ellipsis) }
         if (a?.working == true) Text(a.tool?.let { "Running $it…" } ?: "Working…", style = HudText.meta.copy(color = Hud.cyan))
+        a?.copilotCredits?.let { Text("Copilot: ${Usage.credits(it)} credits so far", style = HudText.meta) }
         (a?.result ?: a?.lastText ?: p.result)?.takeIf { it.isNotBlank() }?.let { words ->
             Box(Modifier.fillMaxWidth().heightIn(max = 280.dp).background(Hud.crust).verticalScroll(rememberScrollState()).padding(8.dp)) {
                 Markdown(words, Modifier.fillMaxWidth())
