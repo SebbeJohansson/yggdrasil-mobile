@@ -332,7 +332,13 @@ play with Start, Resume, New and Import from TODO, Linear or GitHub
 (`K/nodes/Ship.kt`: `POST`/`DELETE /v1/goals/{id}/ship`,
 `POST /v1/goals/{id}/ship/approve`, and the machine's
 `/v1/settings/ship` in `ShipSettingsUi.kt`); the pull requests, CI, fixes and
-merge are all the machine's, never the phone's. Races, pictures and context
+merge are all the machine's, never the phone's. A goal's fresh check
+(`K/nodes/Check.kt`: the goal's `check` and `verifying` state,
+`POST /v1/goals/{id}/check`, ship with `force`, and `/v1/settings/verify` in
+`MachineVerifySettings`) is read and asked for again from the phone; the
+checking agent runs on the machine. The desktop's before/after picture pairs
+are not shown: the phone has no screenshot view (pictures stay the
+desktop's). Races, pictures and context
 stay the desktop's. Its sessions' transcripts
 are read as the widget reads them (`K/nodes/Transcript.kt` ports
 `transcriptView.ts`), without the widget's "load earlier" (the phone reads the

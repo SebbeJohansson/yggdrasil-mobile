@@ -256,8 +256,8 @@ Each machine's other parts are asked the same way, each on its own port:
   Connection → Machines, asks GitHub for the newest release now instead of
   waiting for the 30-minute check, and reads every machine again.
 - **Goals:** under its sessions, each machine reached directly lists its goals
-  in play, in the order to act on them (needs you, moving, ready to review,
-  drafts), each with its parts (repo and what its agent is doing) and what it
+  in play, in the order to act on them (needs you, moving, being checked,
+  ready to review, drafts), each with its parts (repo and what its agent is doing) and what it
   needs next; **Done (n)** folds away the merged and closed ones. **Start**
   starts a draft that names its projects, **Resume** retries one waiting on
   Claude usage, and **New goal** makes a draft in up to 4 of its projects.
@@ -279,12 +279,25 @@ Each machine's other parts are asked the same way, each on its own port:
   never lets you approve a pull request opened under your own login; a push
   after it needs a new one. **Stop shipping** stops watching; the pull
   requests stay open, and **Ship again** starts over.
+  Once every part is done, a machine that checks goals has a fresh agent,
+  with no memory of the work, check it before it is ready to review: the
+  goal reads *Moving: checking* meanwhile, and shows a Check card (cyan while
+  it checks, green once passed, amber when it failed or needs you) with its
+  rounds, what it said, each requirement ticked ✓ or crossed ✗ with why and
+  the repo, the small fixes the checker made itself, what it saw wrong in
+  the pictures, and what went back to which repo. A failed check goes back to
+  the parts and runs again when they finish; out of rounds, the goal needs
+  you. **Check again** starts a fresh check now, and **Ship anyway** (pressed
+  twice) ships past a check that failed or needs you.
 - **Shipping:** each machine reached directly whose Yggdrasil ships goals
   has a Shipping card: fix rounds per pull request (0 to 10), whether the
   night shift's goals ship once done, when Claude's own /ship is used (tried
   on new versions, known versions only, or never), its pane's permission
   mode, and whether it would be used now and why not. **Forget** takes a
-  version off the known or refused list, so it is tried again.
+  version off the known or refused list, so it is tried again. Beside it,
+  the **Goal check** card turns checking finished goals on or off and sets
+  how many failed checks go back to the parts (0 to 10) before the goal
+  needs you; it is left out for a Yggdrasil from before checks.
   **Import** lists what could become a goal there, as the desktop's import:
   a project's TODO lines, your Linear issues, or the open GitHub issues of its
   projects (each with its project picked; its pull request closes the issue).

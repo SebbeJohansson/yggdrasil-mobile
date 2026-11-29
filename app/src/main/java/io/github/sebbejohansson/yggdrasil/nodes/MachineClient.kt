@@ -127,9 +127,20 @@ open class MachineClient(private val machine: Machine, private val token: String
     /**
      * Ships a finished goal (POST /v1/goals/{id}/ship): Sindri pushes every
      * unmerged branch, opens a pull request per repo and watches them; it
-     * answers at once, so the wait is for the pull requests to open.
+     * answers at once, so the wait is for the pull requests to open. [force]
+     * ships past a goal check that failed or needs you (Sindri refuses a
+     * goal still being checked without it).
      */
-    fun shipGoal(id: Long): GoalShip? = Ships.parseOne(call("sindri", "POST", "/v1/goals/$id/ship", JSONObject(), timeoutMs = 90_000))
+    fun shipGoal(id: Long, force: Boolean = false): GoalShip? = Ships.parseOne(call("sindri", "POST", "/v1/goals/$id/ship",
+        JSONObject().apply { if (force) put("force", true) }, timeoutMs = 90_000))
+
+    /** Checks the goal again now in a fresh agent, whatever the last check said (POST /v1/goals/{id}/check); 409 while one runs. */
+    fun recheckGoal(id: Long): GoalCheck? = Checks.parseOne(call("sindri", "POST", "/v1/goals/$id/check", JSONObject(), timeoutMs = 30_000))
+
+    /** Whether finished goals are checked there, and how many rounds go back to the parts (GET /v1/settings/verify; 404 before checks). */
+    fun verifySettings(): VerifySettings = Checks.parseSettings(call("sindri", "GET", "/v1/settings/verify", timeoutMs = 15_000))
+
+    fun setVerifySettings(patch: JSONObject): VerifySettings = Checks.parseSettings(call("sindri", "PATCH", "/v1/settings/verify", patch, timeoutMs = 15_000))
 
     /** Stops shipping (DELETE /v1/goals/{id}/ship); the pull requests stay open. */
     fun stopShip(id: Long): GoalShip? = Ships.parseOne(call("sindri", "DELETE", "/v1/goals/$id/ship"))
