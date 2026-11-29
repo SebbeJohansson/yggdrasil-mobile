@@ -58,7 +58,7 @@ private const val DIFF_LINES = 400
  * One goal on a machine, opened from its row: its state and next step, and
  * each part (one agent per repo) with what it last said, what it waits on
  * you for (questions to answer, a tool to allow), a reply box, its branch
- * to review with Merge and Open PR, Restart, its fresh check with Check
+ * to review (its before/after screenshots too) with Merge and Open PR, Restart, its fresh check with Check
  * again, and the goal's Start, Resume, Ship (or Ship anyway past a check),
  * Approve, Stop shipping, Close and Reopen.
  */
@@ -73,6 +73,7 @@ fun GoalDialog(d: DeviceSessions, goalId: Long, vm: CodeViewModel, onRead: (Read
     var confirmShip by remember(goalId) { mutableStateOf(false) }
     var confirmApprove by remember(goalId) { mutableStateOf(false) }
     var confirmForce by remember(goalId) { mutableStateOf(false) }
+    val shots = remember(goalId) { ShotCache() }
 
     fun act(doing: String, done: String, block: (MachineClient) -> Unit) {
         busy = true
@@ -116,7 +117,7 @@ fun GoalDialog(d: DeviceSessions, goalId: Long, vm: CodeViewModel, onRead: (Read
                         else "Not started: Start runs one agent per project.", style = HudText.small.copy(color = Hud.overlay0))
                 }
                 goal.parts.forEach { p ->
-                    PartCard(d, goal, p, vm, focus = p.agent == goal.nextAgent, onRead = onRead, act = ::act)
+                    PartCard(d, goal, p, vm, shots, focus = p.agent == goal.nextAgent, onRead = onRead, act = ::act)
                 }
             }
         }
@@ -280,6 +281,7 @@ private fun PartCard(
     goal: MachineGoal,
     p: GoalPart,
     vm: CodeViewModel,
+    shots: ShotCache,
     focus: Boolean,
     onRead: (ReadTarget) -> Unit,
     act: (String, String, (MachineClient) -> Unit) -> Unit,
@@ -306,6 +308,10 @@ private fun PartCard(
         vm.onMachine(d.device) { it.review(p.agent) }
             .onSuccess { review = it; reviewError = null }
             .onFailure { reviewError = it.message ?: "no review" }
+    }
+    val loadShot: ShotLoader = { shot ->
+        shots.get(p.agent, shot.name)?.let { Result.success(it) }
+            ?: vm.onMachine(d.device) { decodeShot(it.screenshot(p.agent, shot.name)) }.onSuccess { shots.put(p.agent, shot.name, it) }
     }
     fun send(doing: String, block: (MachineClient) -> Unit) {
         said = doing
@@ -368,7 +374,7 @@ private fun PartCard(
             )
         }
 
-        if (reviewing) ReviewView(review, reviewError,
+        if (reviewing) ReviewView(review, reviewError, loadShot,
             onMerge = { act("Merging ${p.branch}…", "Merged ${p.branch} into ${review?.base ?: "its base"}.") { it.mergePart(p.agent) }; reads++ },
             onPullRequest = {
                 scope.launch {
@@ -414,9 +420,9 @@ private fun Questions(pending: AgentPending, onSend: (Map<String, String>) -> Un
     }
 }
 
-/** A part's branch: what is in it, the diff, and Merge or Open PR. */
+/** A part's branch: what is in it, its before/after pictures, the diff, and Merge or Open PR. */
 @Composable
-private fun ReviewView(review: GoalReview?, error: String?, onMerge: () -> Unit, onPullRequest: () -> Unit) {
+private fun ReviewView(review: GoalReview?, error: String?, loadShot: ShotLoader, onMerge: () -> Unit, onPullRequest: () -> Unit) {
     Column(Modifier.fillMaxWidth().background(Hud.crust).padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         when {
             error != null -> Text(error, style = HudText.meta.copy(color = Hud.amber))
@@ -433,6 +439,8 @@ private fun ReviewView(review: GoalReview?, error: String?, onMerge: () -> Unit,
                         Text(GoalWork.fileChange(f), style = HudText.meta.copy(fontFamily = HudFonts.mono))
                     }
                 }
+                val rows = remember(review.screenshots) { GoalWork.shotRows(review.screenshots) }
+                ShotRowsView(rows, loadShot)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (review.mergeable) HudButton("Merge", onMerge, kind = HudButtonKind.SMALL)
                     if (!review.merged && review.commits.isNotEmpty()) HudButton("Open PR", onPullRequest, kind = HudButtonKind.SMALL)

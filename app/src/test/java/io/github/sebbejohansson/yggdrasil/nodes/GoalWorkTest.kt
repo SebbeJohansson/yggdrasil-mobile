@@ -77,4 +77,40 @@ class GoalWorkTest {
         assertFalse(r.copy(conflicts = listOf("a.kt")).mergeable)
         assertFalse(r.copy(merged = true).mergeable)
     }
+
+    @Test
+    fun aBranchsScreenshotsPairUpByView() {
+        val r = GoalWork.parseReview("""{"branch":"ygg/x","base":"main","merged":false,"conflicts":[],"commits":[],"files":[],
+            "diff":"","diffTruncated":false,"uncommitted":[],"screenshots":[
+              {"name":"settings.png","url":"/v1/agents/a1/screenshots/settings.png","view":"settings"},
+              {"name":"settings.before.png","url":"/v1/agents/a1/screenshots/settings.before.png","view":"settings","before":true},
+              {"name":"Alerts.png","url":"/v1/agents/a1/screenshots/Alerts.png","view":"Alerts"},
+              {"name":"home.before.jpg","url":"/v1/agents/a1/screenshots/home.before.jpg"},
+              {"url":"/v1/agents/a1/screenshots/nameless.png","view":"nameless"},
+              "not an object"]}""")
+        // No name, nothing to fetch; a missing view and before come from the name, as Sindri makes them.
+        assertEquals(listOf("settings.png", "settings.before.png", "Alerts.png", "home.before.jpg"), r.screenshots.map { it.name })
+        assertEquals(ReviewShot("home.before.jpg", "/v1/agents/a1/screenshots/home.before.jpg", "home", true), r.screenshots[3])
+        assertFalse(r.screenshots[0].before)
+
+        val rows = GoalWork.shotRows(r.screenshots)
+        // Sorted by view, case aside; a missing side is null.
+        assertEquals(listOf("Alerts", "home", "settings"), rows.map { it.view })
+        assertNull(rows[0].before)
+        assertEquals("Alerts.png", rows[0].after?.name)
+        assertEquals("home.before.jpg", rows[1].before?.name)
+        assertNull(rows[1].after)
+        assertEquals("settings.before.png" to "settings.png", rows[2].before?.name to rows[2].after?.name)
+    }
+
+    @Test
+    fun aReviewWithoutScreenshotsHasNone() {
+        val r = GoalWork.parseReview("""{"branch":"ygg/x","base":"main","commits":[],"files":[]}""")
+        assertTrue(r.screenshots.isEmpty())
+        assertTrue(GoalWork.shotRows(r.screenshots).isEmpty())
+        assertTrue(GoalWork.parseReview("""{"branch":"ygg/x","screenshots":null}""").screenshots.isEmpty())
+        // Two of one side keep the first.
+        val twice = listOf(ReviewShot("a.png", "", "a", false), ReviewShot("a.jpg", "", "a", false))
+        assertEquals(listOf(ShotRow("a", null, twice[0])), GoalWork.shotRows(twice))
+    }
 }

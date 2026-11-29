@@ -13,7 +13,14 @@ import java.net.URL
  */
 open class MachineClient(private val machine: Machine, private val token: String) {
     /** The body of a 2xx answer from [part]; anything else is an IOException with the part's words. */
-    protected open fun call(part: String, method: String, path: String, body: JSONObject? = null, timeoutMs: Int = 8_000): String {
+    protected open fun call(part: String, method: String, path: String, body: JSONObject? = null, timeoutMs: Int = 8_000): String =
+        String(request(part, method, path, body, timeoutMs, "application/json"), Charsets.UTF_8)
+
+    /** A 2xx answer's raw bytes, for what isn't text (a screenshot). */
+    protected open fun bytes(part: String, path: String, timeoutMs: Int = 15_000): ByteArray =
+        request(part, "GET", path, null, timeoutMs, "image/*")
+
+    private fun request(part: String, method: String, path: String, body: JSONObject?, timeoutMs: Int, accept: String): ByteArray {
         val connection = URL(Machines.part(machine, part) + path).openConnection() as HttpURLConnection
         val start = System.nanoTime()
         var moved = (body?.toString()?.length ?: 0).toLong()
@@ -22,7 +29,7 @@ open class MachineClient(private val machine: Machine, private val token: String
             connection.connectTimeout = timeoutMs
             connection.readTimeout = timeoutMs * 2
             if (path != "/health") connection.setRequestProperty("Authorization", "Bearer $token")
-            connection.setRequestProperty("Accept", "application/json")
+            connection.setRequestProperty("Accept", accept)
             if (body != null) {
                 connection.doOutput = true
                 connection.setRequestProperty("Content-Type", "application/json")
@@ -30,13 +37,14 @@ open class MachineClient(private val machine: Machine, private val token: String
             }
             val status = connection.responseCode
             val stream = if (status >= 400) connection.errorStream else connection.inputStream
-            val text = stream?.bufferedReader()?.use { it.readText() } ?: ""
-            moved += text.length
+            val data = stream?.use { it.readBytes() } ?: ByteArray(0)
+            moved += data.size
             if (status !in 200..299) {
+                val text = String(data, Charsets.UTF_8)
                 val said = runCatching { JSONObject(text).optString("error") }.getOrNull()?.ifBlank { null } ?: text.take(200)
                 throw IOException("${machine.label}'s $part answered $status${if (said.isNotBlank()) ": $said" else ""}")
             }
-            return text
+            return data
         } finally {
             NetMeter.count("nodes", machine.id, moved, (System.nanoTime() - start) / 1_000_000)
             connection.disconnect()
@@ -190,6 +198,13 @@ open class MachineClient(private val machine: Machine, private val token: String
 
     /** A part's branch: commits, files and diff. */
     fun review(id: String): GoalReview = GoalWork.parseReview(call("sindri", "GET", "/v1/agents/${enc(id)}/review", timeoutMs = 20_000))
+
+    /**
+     * A screenshot's bytes (GET /v1/agents/{id}/screenshots/{name}), by the
+     * name the review listed: the path is built here, not taken from the
+     * review's url, so it always goes to this machine with its token.
+     */
+    fun screenshot(id: String, name: String): ByteArray = bytes("sindri", "/v1/agents/${enc(id)}/screenshots/${enc(name)}")
 
     /** Merges the part's branch into the branch it was cut from, in that machine's checkout. */
     fun mergePart(id: String) { call("sindri", "POST", "/v1/agents/${enc(id)}/merge", JSONObject(), timeoutMs = 60_000) }

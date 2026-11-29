@@ -265,8 +265,12 @@ Each machine's other parts are asked the same way, each on its own port:
   Markdown, its questions to answer (choices as buttons, or your own words)
   or the tool it wants to use (Allow, Deny), a reply box (sent when a busy
   turn ends), **Read** for its transcript, **Review** for its branch (commits,
-  files, the diff) with **Merge** into its base or **Open PR**, **Restart**
+  files, the before/after screenshots its screenshot agent took, the diff)
+  with **Merge** into its base or **Open PR**, **Restart**
   for a new agent from the newest base, and **Close goal** / **Reopen**.
+  The screenshots show one row per view, Before and After side by side (a
+  dash and "no before" or "no after" where a side is missing); tap one for
+  it full screen, where Before and After switch with a tap or a swipe.
   **Ship** (pressed twice) on a goal ready to review has that machine's
   Sindri open a pull request per project, watch CI and reviews, send
   failures back to the part's agent (up to its fix rounds) and, once every
