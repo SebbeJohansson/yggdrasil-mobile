@@ -44,6 +44,16 @@ data class ReviewFile(val path: String, val added: Int?, val removed: Int?)
 
 data class ReviewCommit(val hash: String, val subject: String)
 
+/**
+ * A picture the part's screenshot agent took of the branch's changes. Read
+ * from GET /v1/agents/{id}/screenshots/{name} with the machine's token; a
+ * pair shares [view], the before one being `<view>.before.png`.
+ */
+data class ReviewShot(val name: String, val url: String, val view: String, val before: Boolean)
+
+/** One view's pair, either side possibly missing: the review draws one row per view. */
+data class ShotRow(val view: String, val before: ReviewShot?, val after: ReviewShot?)
+
 data class GoalReview(
     val branch: String,
     val base: String,
@@ -54,6 +64,8 @@ data class GoalReview(
     val diff: String,
     val diffTruncated: Boolean,
     val uncommitted: List<String>,
+    /** Before/after pictures; empty when no screenshot agent ran, or on a Sindri without them. */
+    val screenshots: List<ReviewShot> = emptyList(),
 ) {
     /** Something to merge: commits not merged yet, and nothing in the way. */
     val mergeable: Boolean get() = !merged && commits.isNotEmpty() && conflicts.isEmpty()
@@ -105,8 +117,35 @@ object GoalWork {
             diff = o.str("diff") ?: "",
             diffTruncated = o.optBoolean("diffTruncated"),
             uncommitted = o.optJSONArray("uncommitted").strings(),
+            screenshots = o.optJSONArray("screenshots").objects().mapNotNull(::parseShot),
         )
     }
+
+    // Sindri's own names (sindri/files.go): `<view>.before.<ext>` and `<view>.<ext>`.
+    private val BEFORE = Regex("""\.before\.[a-z]+$""", RegexOption.IGNORE_CASE)
+    private val EXTENSION = Regex("""\.[a-z]+$""", RegexOption.IGNORE_CASE)
+
+    /**
+     * One screenshot; a missing view or before is worked out from the name
+     * as Sindri does, so an older or newer Sindri still pairs them. No name,
+     * nothing to fetch: left out.
+     */
+    private fun parseShot(o: JSONObject): ReviewShot? {
+        val name = o.str("name") ?: return null
+        val before = if (o.has("before") && !o.isNull("before")) o.optBoolean("before") else BEFORE.containsMatchIn(name)
+        val view = o.str("view") ?: name.replace(BEFORE, "").replace(EXTENSION, "").ifEmpty { name }
+        return ReviewShot(name, o.str("url") ?: "", view, before)
+    }
+
+    /**
+     * The pictures as rows, one per view sorted by it (case aside), each with
+     * its before and after if there is one. Two of one side (a .png and a
+     * .jpg of the same view) keep the first, as the list came.
+     */
+    fun shotRows(shots: List<ReviewShot>): List<ShotRow> =
+        shots.groupBy { it.view }
+            .map { (view, same) -> ShotRow(view, same.firstOrNull { it.before }, same.firstOrNull { !it.before }) }
+            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER, ShotRow::view).thenBy(ShotRow::view))
 
     /** "+12 −3", or "binary". */
     fun fileChange(f: ReviewFile): String =
