@@ -58,8 +58,9 @@ private const val DIFF_LINES = 400
  * One goal on a machine, opened from its row: its state and next step, and
  * each part (one agent per repo) with what it last said, what it waits on
  * you for (questions to answer, a tool to allow), a reply box, its branch
- * to review with Merge and Open PR, Restart, and the goal's Start, Resume,
- * Ship, Approve, Stop shipping, Close and Reopen.
+ * to review with Merge and Open PR, Restart, its fresh check with Check
+ * again, and the goal's Start, Resume, Ship (or Ship anyway past a check),
+ * Approve, Stop shipping, Close and Reopen.
  */
 @Composable
 fun GoalDialog(d: DeviceSessions, goalId: Long, vm: CodeViewModel, onRead: (ReadTarget) -> Unit, onDismiss: () -> Unit) {
@@ -71,6 +72,7 @@ fun GoalDialog(d: DeviceSessions, goalId: Long, vm: CodeViewModel, onRead: (Read
     var confirmClose by remember(goalId) { mutableStateOf(false) }
     var confirmShip by remember(goalId) { mutableStateOf(false) }
     var confirmApprove by remember(goalId) { mutableStateOf(false) }
+    var confirmForce by remember(goalId) { mutableStateOf(false) }
 
     fun act(doing: String, done: String, block: (MachineClient) -> Unit) {
         busy = true
@@ -104,8 +106,10 @@ fun GoalDialog(d: DeviceSessions, goalId: Long, vm: CodeViewModel, onRead: (Read
                     Text("Next: ${goal.nextText}", style = HudText.small.copy(color = goalColor(goal)))
                 }
                 GoalActions(goal, busy, confirmClose, onConfirmClose = { confirmClose = it }, act = ::act)
-                ShipActions(goal, busy, confirmShip, { confirmShip = it }, confirmApprove, { confirmApprove = it }, act = ::act)
+                ShipActions(goal, busy, confirmShip, { confirmShip = it }, confirmApprove, { confirmApprove = it },
+                    confirmForce, { confirmForce = it }, act = ::act)
                 note?.let { Text(it, style = HudText.meta.copy(color = Hud.cyan)) }
+                goal.check?.let { CheckCard(goal, it, busy, act = ::act) }
                 goal.ship?.let { ShipCard(it) }
                 if (goal.parts.isEmpty()) {
                     Text(if (goal.repos.isEmpty()) "A draft with no project: give it one on the desktop, or make a new goal with one."
@@ -143,9 +147,10 @@ private fun GoalActions(goal: MachineGoal, busy: Boolean, confirmClose: Boolean,
 
 /**
  * Ship (two presses: pull requests open and, once all are green and
- * approved, every one merges), Approve while Sindri waits for your approval
- * (two presses: it lets the merge go), and Stop shipping (one: the pull
- * requests stay open).
+ * approved, every one merges), Ship anyway when only the goal's check holds
+ * it back (two presses: force, past a check that failed or needs you),
+ * Approve while Sindri waits for your approval (two presses: it lets the
+ * merge go), and Stop shipping (one: the pull requests stay open).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -156,12 +161,15 @@ private fun ShipActions(
     onConfirmShip: (Boolean) -> Unit,
     confirmApprove: Boolean,
     onConfirmApprove: (Boolean) -> Unit,
+    confirmForce: Boolean,
+    onConfirmForce: (Boolean) -> Unit,
     act: (String, String, (MachineClient) -> Unit) -> Unit,
 ) {
     val ship = Ships.canShip(goal)
+    val force = !ship && Checks.canShipAnyway(goal)
     val approve = Ships.canApprove(goal)
     val stop = Ships.stoppable(goal.ship) && !goal.closed
-    if (!ship && !approve && !stop) return
+    if (!ship && !force && !approve && !stop) return
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (ship) HudButton(
             if (confirmShip) "Press again: a pull request per project, all merge once green and approved"
@@ -171,6 +179,14 @@ private fun ShipActions(
                 else { onConfirmShip(false); act("Opening pull requests…", "Shipping: Sindri watches CI and reviews.") { it.shipGoal(goal.id) } }
             },
             kind = HudButtonKind.SMALL, enabled = !busy,
+        )
+        if (force) HudButton(
+            if (confirmForce) "Press again: ship past the check, a pull request per project" else "Ship anyway",
+            {
+                if (!confirmForce) onConfirmForce(true)
+                else { onConfirmForce(false); act("Opening pull requests…", "Shipping past the check: Sindri watches CI and reviews.") { it.shipGoal(goal.id, force = true) } }
+            },
+            kind = HudButtonKind.SMALL, enabled = !busy, accent = Hud.amber,
         )
         if (approve) HudButton(
             if (confirmApprove) "Press again: approve and merge them all" else "Approve",
@@ -211,6 +227,49 @@ private fun ShipCard(ship: GoalShip) {
                 p.url?.let { link -> HudButton("PR", { uri.openUri(link) }, kind = HudButtonKind.SMALL) }
             }
         }
+    }
+}
+
+/**
+ * A goal's fresh check: its state (cyan while it runs, green once passed,
+ * amber when it failed or needs you), rounds and note, each requirement
+ * ticked or crossed with why and the repo, what the checker fixed itself,
+ * what it saw wrong in the pictures, what went back to which repo, and
+ * Check again.
+ */
+@Composable
+private fun CheckCard(goal: MachineGoal, check: GoalCheck, busy: Boolean, act: (String, String, (MachineClient) -> Unit) -> Unit) {
+    val color = checkColor(check.state)
+    Column(Modifier.fillMaxWidth().leftStripe(color).padding(start = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HudLabel(Checks.label(check.state), color = color, modifier = Modifier.weight(1f))
+            Checks.summary(check).ifEmpty { null }?.let { Text(it, style = HudText.meta) }
+        }
+        check.note?.let { Text(it, style = HudText.meta.copy(color = if (Checks.wantsYou(check.state)) Hud.amber else Hud.overlay2), maxLines = 6, overflow = TextOverflow.Ellipsis) }
+        val v = check.verdict
+        if (v != null && !Checks.running(check.state)) {
+            v.requirements.forEach { r ->
+                Column {
+                    Text(Checks.requirementLine(r), style = HudText.small.copy(color = if (r.met) Hud.green else Hud.amber))
+                    if (!r.met) r.why?.let { Text(it, style = HudText.meta, modifier = Modifier.padding(start = 14.dp)) }
+                }
+            }
+            if (v.fixed.isNotEmpty()) {
+                Text("Fixed by the checker", style = HudText.meta.copy(color = Hud.cyan))
+                v.fixed.forEach { Text("· $it", style = HudText.meta.copy(color = Hud.text)) }
+            }
+            if (v.visual.isNotEmpty()) {
+                Text("In the pictures", style = HudText.meta.copy(color = Hud.amber))
+                v.visual.forEach { Text("· $it", style = HudText.meta.copy(color = Hud.text)) }
+            }
+            v.sendBack.forEach { b ->
+                Text("Sent back to ${b.repo}", style = HudText.meta.copy(color = Hud.amber))
+                b.missing.forEach { Text("· $it", style = HudText.meta.copy(color = Hud.text)) }
+            }
+        }
+        if (Checks.canRecheck(goal)) HudButton("Check again",
+            { act("Starting a fresh check…", "Checking again in a fresh agent.") { it.recheckGoal(goal.id) } },
+            kind = HudButtonKind.SMALL, enabled = !busy)
     }
 }
 
@@ -417,6 +476,14 @@ internal fun shipColor(state: String): Color = when {
     else -> Hud.overlay0
 }
 
+/** Cyan while the check runs, green once it passed, amber when it failed or needs you. */
+internal fun checkColor(state: String): Color = when {
+    Checks.running(state) -> Hud.cyan
+    state == "passed" -> Hud.green
+    Checks.wantsYou(state) -> Hud.amber
+    else -> Hud.overlay0
+}
+
 /** A goal's colour: its ship's while one is on or wants you, else its state's. */
 internal fun goalColor(goal: MachineGoal): Color {
     val ship = goal.ship
@@ -436,7 +503,7 @@ internal fun goalLabel(goal: MachineGoal): String {
 
 internal fun goalStateColor(state: String): Color = when (state) {
     "needs-you" -> Hud.yellow
-    "running" -> Hud.green
+    "running", "verifying" -> Hud.green
     "done" -> Hud.cyan
     "merged" -> Hud.green
     else -> Hud.overlay0

@@ -123,3 +123,63 @@ private fun Versions(title: String, versions: List<String>, busy: Boolean, onFor
         }
     }
 }
+
+/**
+ * Whether a machine reached directly checks finished goals in a fresh agent
+ * before they ship (Sindri's /v1/settings/verify), and how many failed checks
+ * go back to the parts before the goal needs you. A sibling of the Shipping
+ * card, as Sindri keeps the two settings apart; left out for a Yggdrasil from
+ * before checks (404).
+ */
+@Composable
+fun MachineVerifySettings(d: DeviceSessions, vm: CodeViewModel) {
+    val scope = rememberCoroutineScope()
+    var settings by remember(d.device) { mutableStateOf<VerifySettings?>(null) }
+    var unsupported by remember(d.device) { mutableStateOf(false) }
+    var open by remember(d.device) { mutableStateOf(false) }
+    var note by remember(d.device) { mutableStateOf<String?>(null) }
+    var busy by remember(d.device) { mutableStateOf(false) }
+
+    LaunchedEffect(d.device, open) {
+        vm.onMachine(d.device) { it.verifySettings() }
+            .onSuccess { settings = it; unsupported = false }
+            .onFailure { if (Ships.unsupported(it.message)) unsupported = true }
+    }
+    if (unsupported) return
+    val s = settings ?: return
+
+    fun change(new: VerifySettings) {
+        val patch = Checks.patch(s, new)
+        if (patch.length() == 0) return
+        busy = true
+        note = "Saving…"
+        scope.launch {
+            vm.onMachine(d.device) { it.setVerifySettings(patch) }
+                .onSuccess { settings = it; note = null }
+                .onFailure { note = it.message ?: "it did not save" }
+            busy = false
+        }
+    }
+
+    Column(Modifier.fillMaxWidth().leftStripe(if (s.on) Hud.cyan else Hud.overlay0).padding(start = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        HudLabel("Goal check")
+        Text(Checks.settingsSummary(s), style = HudText.meta.copy(color = Hud.overlay2))
+        note?.let { Text(it, style = HudText.meta.copy(color = if (busy) Hud.cyan else Hud.amber)) }
+        HudButton(if (open) "Done" else "Edit", { open = !open }, kind = HudButtonKind.SMALL)
+        if (!open) return@Column
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Check finished goals in a fresh agent before they ship", style = HudText.small.copy(color = Hud.text), modifier = Modifier.weight(1f))
+            HudToggle(s.on, { if (!busy) change(s.copy(on = it)) })
+        }
+        if (s.on) {
+            Text("Failed checks sent back to the parts before it needs you", style = HudText.small.copy(color = Hud.text))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                HudButton("−", { change(s.copy(maxRounds = Checks.rounds(s.maxRounds - 1))) }, kind = HudButtonKind.SMALL, enabled = !busy && s.maxRounds > 0)
+                Text("${s.maxRounds}", style = HudText.body.copy(color = Hud.text))
+                HudButton("+", { change(s.copy(maxRounds = Checks.rounds(s.maxRounds + 1))) }, kind = HudButtonKind.SMALL, enabled = !busy && s.maxRounds < 10)
+            }
+        }
+    }
+}

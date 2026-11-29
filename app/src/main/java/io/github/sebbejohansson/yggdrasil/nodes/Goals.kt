@@ -29,7 +29,7 @@ data class MachineGoal(
     val id: Long,
     val title: String,
     val repos: List<String>,
-    /** draft, running, needs-you, done, merged or closed. */
+    /** draft, running, verifying (parts done, a fresh agent checks it), needs-you, done, merged or closed. */
     val state: String,
     /** What to do next: start, resume, answer, review, pick, approve (a ship waits for you) or none. */
     val nextAction: String,
@@ -41,6 +41,8 @@ data class MachineGoal(
     val nextAgent: String? = null,
     /** Its ship, once Ship was pressed (or the night shift shipped it); null before. */
     val ship: GoalShip? = null,
+    /** Its fresh check (Checks), shown while its parts are done and checking is on; null otherwise. */
+    val check: GoalCheck? = null,
 ) {
     /** A draft that names its projects can be started from here. */
     val startable: Boolean get() = state == "draft" && repos.isNotEmpty()
@@ -99,9 +101,10 @@ object Goals {
     fun importRepos(c: GoalCandidate, picked: List<String>): List<String> = c.repos.ifEmpty { picked }
 
     /** The states shown, in the order to act on them; merged and closed goals are done with. */
-    val ORDER = listOf("needs-you", "running", "done", "draft")
+    /** A goal being checked is still moving: nothing waits on you, so it sorts with the running ones. */
+    val ORDER = listOf("needs-you", "running", "verifying", "done", "draft")
 
-    val LABEL = mapOf("needs-you" to "Needs you", "running" to "Moving", "done" to "Ready to review", "draft" to "Draft")
+    val LABEL = mapOf("needs-you" to "Needs you", "running" to "Moving", "verifying" to "Moving: checking", "done" to "Ready to review", "draft" to "Draft")
 
     fun parse(json: String): List<MachineGoal> = JSONObject(json).optJSONArray("goals").objects().mapNotNull(::goal)
 
@@ -127,6 +130,7 @@ object Goals {
             closed = g.has("closedAt") && !g.isNull("closedAt"),
             nextAgent = next?.str("agent"),
             ship = Ships.parse(g.optJSONObject("ship")),
+            check = Checks.parse(g.optJSONObject("check")),
         )
     }
 
