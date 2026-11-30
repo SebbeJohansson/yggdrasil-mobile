@@ -48,7 +48,7 @@ class GoalModelsTest {
     }
 
     @Test fun aPlanningPartReadsAsPlanning() {
-        val g = Goals.parseOne("""{"id":3,"title":"t","repos":["a"],"tasks":[{"id":5,"repo":"a","agent":"p1","status":"running","kind":"plan"}]}"""")!!
+        val g = Goals.parseOne("""{"id":3,"title":"t","repos":["a"],"tasks":[{"id":5,"repo":"a","agent":"p1","status":"running","kind":"plan"}]}""")!!
         assertEquals("plan", g.parts.single().kind)
         assertEquals("planning", Goals.partLabel("running", "plan"))
         assertEquals("working", Goals.partLabel("running"))
