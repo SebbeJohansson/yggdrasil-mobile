@@ -49,7 +49,7 @@ object Models {
         val v = value.trim()
         if (v.isEmpty() || v in ALIASES) return null
         if (Regex("^claude-[A-Za-z0-9._-]+$").matches(v)) return null
-        return "models.$phase must be an alias (${ALIASES.joinToString(", ")}) or a full model id such as claude-opus-5-5"
+        return "models.$phase must be an alias (${ALIASES.joinToString(", ")}) or a full model id starting with claude-"
     }
 
     fun checkAll(models: GoalModels): String? = MODEL_PHASES.firstNotNullOfOrNull { p -> models[p]?.let { check(p, it) } }

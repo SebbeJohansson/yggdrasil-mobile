@@ -11,7 +11,7 @@ class GoalModelsTest {
     @Test fun aliasesAndFullIdsPassAndEverythingElseIsRefused() {
         assertNull(Models.check("plan", ""))
         assertNull(Models.check("plan", "opus"))
-        assertNull(Models.check("code", "claude-opus-5-5"))
+        assertNull(Models.check("code", "claude-example-1"))
         assertNotNull(Models.check("code", "gpt-4"))
         assertNotNull(Models.check("default", "Opus 5"))
         assertTrue(Models.check("default", "nope")!!.startsWith("models.default"))

@@ -45,7 +45,7 @@ fun GoalModelsEditor(models: GoalModels, enabled: Boolean = true, onChange: (Goa
                 }
             }
             HudTextField(value, { onChange(models.with(phase, it.trim().ifEmpty { null })) },
-                placeholder = "or a full model id, e.g. claude-opus-5-5", maxLines = 1)
+                placeholder = "or a full model id, starting with claude-", maxLines = 1)
             Models.check(phase, value)?.let { Text(it, style = HudText.small.copy(color = Hud.amber)) }
         }
         HudButton(if (models.auto) "Auto: on (work agents opus, the rest sonnet)" else "Auto: off",
