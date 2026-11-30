@@ -56,6 +56,16 @@ class UsageTest {
     }
 
     @Test
+    fun `reads the split between developing a goal and checking it`() {
+        val r = Usage.parse("""{"total":{"calls":3},"byPurpose":[{"key":"development","calls":2,"tokensIn":900},{"key":"checks","calls":1,"tokensIn":100}]}""")
+        assertEquals(listOf("development", "checks"), r.byPurpose.map { it.key })
+        assertEquals(100L, r.byPurpose[1].tokensIn)
+        assertEquals("Developing the goal", Usage.purposeLabel("development"))
+        assertEquals("Checks", Usage.purposeLabel("checks"))
+        assertTrue(Usage.parse("""{"total":{"calls":1}}""").byPurpose.isEmpty())
+    }
+
+    @Test
     fun `an older Sindri's answer, missing most of it, still reads`() {
         val r = Usage.parse("""{"total":{"key":"total","calls":2,"tokensIn":100,"tokensOut":10,"costUsd":0.01},"window":{"hours":5,"tokens":110,"share":0}}""")
         assertEquals(2, r.total.calls)

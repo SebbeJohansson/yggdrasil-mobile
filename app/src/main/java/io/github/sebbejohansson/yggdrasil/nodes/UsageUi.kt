@@ -70,6 +70,7 @@ fun UsageBreakdown(r: UsageReport, partName: (String) -> String = { it }) {
     }
     Text(Usage.line(r.total), style = HudText.small.copy(color = Hud.text))
     Usage.cacheLine(r.total)?.let { Text(it, style = HudText.meta) }
+    UsageRows("Developing and checks", r.byPurpose, Usage::purposeLabel, showEmpty = true)
     UsageRows("Claude and Copilot", r.byEngine) { it.replaceFirstChar { c -> c.uppercase() } }
     UsageRows("By part", r.byAgent, partName)
     UsageRows("By feature", r.byCaller, Usage::callerLabel)
@@ -77,8 +78,8 @@ fun UsageBreakdown(r: UsageReport, partName: (String) -> String = { it }) {
 }
 
 @Composable
-private fun UsageRows(title: String, rows: List<UsageTotal>, name: (String) -> String) {
-    val shown = rows.filter { it.calls > 0 }
+private fun UsageRows(title: String, rows: List<UsageTotal>, name: (String) -> String, showEmpty: Boolean = false) {
+    val shown = if (showEmpty) rows else rows.filter { it.calls > 0 }
     if (shown.isEmpty()) return
     Text(title, style = HudText.meta.copy(color = Hud.cyan), modifier = Modifier.padding(top = 4.dp))
     shown.forEach { t ->

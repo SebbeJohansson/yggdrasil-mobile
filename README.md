@@ -327,8 +327,8 @@ Each machine's other parts are asked the same way, each on its own port:
   Machines how much of Claude's window and Copilot's month its Sindri has
   counted ("Claude 42% of 5h window · Copilot 31 of 100 credits (Nov)";
   the tokens or credits alone when no budget is set there, amber from 80%).
-  A goal's dialog ends with a **Usage** card: its total, Claude and Copilot
-  apart, each part, each feature that asked, input, output and cache, and
+  A goal's dialog ends with a **Usage** card: its total, developing the goal
+  and its checks apart, Claude and Copilot apart, each part, each feature that asked, input, output and cache, and
   the models. An Ask chat that used Claude has a line under it with what it
   used; a tap shows it all, from the machine's Sindri when a machine answers
   the Ask tab, else from the phone. The phone's own Claude calls (through

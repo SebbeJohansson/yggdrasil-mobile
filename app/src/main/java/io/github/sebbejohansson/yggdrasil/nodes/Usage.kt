@@ -43,6 +43,8 @@ data class UsageReport(
     /** claude or copilot. */
     val byEngine: List<UsageTotal> = emptyList(),
     val byModel: List<UsageTotal> = emptyList(),
+    /** "development" and "checks" (what verifying the goal used); empty from a Sindri without the split. */
+    val byPurpose: List<UsageTotal> = emptyList(),
     /** Keyed by Sindri's agent id. */
     val byAgent: List<UsageTotal> = emptyList(),
     /** Null from the phone's own table, which has no window. */
@@ -66,6 +68,7 @@ object Usage {
             byCaller = list(o, "byCaller"),
             byEngine = list(o, "byEngine"),
             byModel = list(o, "byModel"),
+            byPurpose = list(o, "byPurpose"),
             byAgent = list(o, "byAgent").filter { it.key.isNotEmpty() },
             window = o.optJSONObject("window")?.let { w ->
                 UsageWindow(w.optDouble("hours", 5.0).orZero(), w.optLong("tokens"), w.optLong("budget").takeIf { it > 0 }, w.optDouble("share", 0.0).orZero())
@@ -173,6 +176,13 @@ object Usage {
     /** "1.2M read · 40k written", or null without cache use. */
     fun cacheLine(t: UsageTotal): String? = if (t.cacheRead + t.cacheWrite == 0L) null
     else "cache: ${count(t.cacheRead)} read · ${count(t.cacheWrite)} written"
+
+    /** A byPurpose key in words: development → Developing, checks → Checks. */
+    fun purposeLabel(key: String): String = when (key) {
+        "development" -> "Developing the goal"
+        "checks" -> "Checks"
+        else -> key.replaceFirstChar { it.uppercase() }
+    }
 
     /** A byCaller key in words: agent → agents, norn:chat → Norn: chat, device:phone → phone. */
     fun callerLabel(key: String): String = when {

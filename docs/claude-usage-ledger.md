@@ -14,7 +14,9 @@ and `sindri/usage.go`.
 ## What the phone shows
 
 - **A goal's Usage card** (the goal dialog, under its parts): the total with
-  its cache reads and writes, Claude and Copilot apart, each part's agent,
+  its cache reads and writes, what developing the goal used apart from
+  what its checks used (`byPurpose`; left out on a Sindri without it),
+  Claude and Copilot apart, each part's agent,
   each feature that asked (agents, Norn's features, devices), and each
   model. `GET /v1/usage?goal=<id>`, read on opening and every 30 seconds;
   left out when Sindri doesn't answer it (an older Yggdrasil). A Copilot
