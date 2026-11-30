@@ -100,11 +100,16 @@ open class MachineClient(private val machine: Machine, private val token: String
     fun goals(): List<MachineGoal> = Goals.parse(call("sindri", "GET", "/v1/goals"))
 
     /** A new draft goal in [repos]; [source] and [context] are an imported candidate's. */
-    fun createGoal(title: String, repos: List<String>, source: String = "manual", context: String = ""): MachineGoal? {
+    fun createGoal(title: String, repos: List<String>, source: String = "manual", context: String = "", models: GoalModels? = null): MachineGoal? {
         val body = JSONObject().put("title", title.trim()).put("repos", org.json.JSONArray(repos)).put("source", source)
+        if (models != null && models.isSet) models.toJson().let { b -> body.put("models", b.get("models")).put("autoModel", b.get("autoModel")) }
         if (context.isNotBlank()) body.put("context", context.trim())
         return Goals.parseOne(call("sindri", "POST", "/v1/goals", body))
     }
+
+    /** Changes which model each phase runs on (PATCH /v1/goals/{id}); `models` replaces the whole object. */
+    fun setGoalModels(id: Long, models: GoalModels): MachineGoal? =
+        Goals.parseOne(call("sindri", "PATCH", "/v1/goals/$id", models.toJson(), timeoutMs = 15_000))
 
     /**
      * What could become a goal there (Sindri's GET /v1/goals/candidates):

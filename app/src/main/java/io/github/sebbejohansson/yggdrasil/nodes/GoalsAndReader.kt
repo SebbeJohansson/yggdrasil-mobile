@@ -71,6 +71,7 @@ fun MachineGoals(d: DeviceSessions, goals: List<MachineGoal>, vm: CodeViewModel,
     var title by remember(d.device) { mutableStateOf("") }
     var repos by remember(d.device) { mutableStateOf(listOf<String>()) }
     var adding by remember(d.device) { mutableStateOf(false) }
+    var models by remember(d.device) { mutableStateOf(GoalModels()) }
     var importing by remember(d.device) { mutableStateOf(false) }
     var cloning by remember(d.device) { mutableStateOf(false) }
     var repo by remember(d.device) { mutableStateOf("") }
@@ -111,17 +112,20 @@ fun MachineGoals(d: DeviceSessions, goals: List<MachineGoal>, vm: CodeViewModel,
                     }
                 }
             }
+            HudLabel("Models (optional)", color = Hud.overlay2)
+            GoalModelsEditor(models) { models = it }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 HudButton("Create draft", {
-                    val problem = Goals.checkNew(title, repos)
+                    val problem = Goals.checkNew(title, repos, models)
                     if (problem != null) {
                         note = problem
                     } else {
                         val t = title
                         val r = repos
+                        val m = models
                         scope.launch {
-                            note = vm.onGoal(d.device) { it.createGoal(t, r) }
-                            if (note == null) { title = ""; repos = emptyList(); adding = false }
+                            note = vm.onGoal(d.device) { it.createGoal(t, r, models = m) }
+                            if (note == null) { title = ""; repos = emptyList(); models = GoalModels(); adding = false }
                         }
                     }
                 }, kind = HudButtonKind.SMALL)

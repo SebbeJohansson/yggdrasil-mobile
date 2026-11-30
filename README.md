@@ -260,7 +260,11 @@ Each machine's other parts are asked the same way, each on its own port:
   ready to review, drafts), each with its parts (repo and what its agent is doing) and what it
   needs next; **Done (n)** folds away the merged and closed ones. **Start**
   starts a draft that names its projects, **Resume** retries one waiting on
-  Claude usage, and **New goal** makes a draft in up to 4 of its projects.
+  Claude usage, and **New goal** makes a draft in up to 4 of its projects,
+  with an optional model per phase (plan, code, other agents: an alias such
+  as opus or sonnet, or a full model id) and an Auto switch. A goal's Models
+  card shows what each phase resolved to and which rule decided it, and
+  **Change models** edits them; running agents keep their model.
   **Open** (or a tap on the goal) shows all of it: each part's last words as
   Markdown, its questions to answer (choices as buttons, or your own words)
   or the tool it wants to use (Allow, Deny), a reply box (sent when a busy

@@ -121,6 +121,7 @@ fun GoalDialog(d: DeviceSessions, goalId: Long, vm: CodeViewModel, onRead: (Read
                 goal.parts.forEach { p ->
                     PartCard(d, goal, p, vm, shots, focus = p.agent == goal.nextAgent, onRead = onRead, act = ::act)
                 }
+                GoalModelsCard(goal, busy, act = ::act)
                 if (goal.parts.isNotEmpty()) GoalUsageCard(d, goal, vm)
             }
         }

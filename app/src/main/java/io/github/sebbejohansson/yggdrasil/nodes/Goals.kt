@@ -43,6 +43,10 @@ data class MachineGoal(
     val ship: GoalShip? = null,
     /** Its fresh check (Checks), shown while its parts are done and checking is on; null otherwise. */
     val check: GoalCheck? = null,
+    /** The model chosen per phase and Auto; empty when none was. */
+    val models: GoalModels = GoalModels(),
+    /** What each phase resolved to and by which rule (Sindri's resolvedModels); empty from an older Sindri. */
+    val resolvedModels: Map<String, ResolvedModel> = emptyMap(),
 ) {
     /** A draft that names its projects can be started from here. */
     val startable: Boolean get() = state == "draft" && repos.isNotEmpty()
@@ -131,6 +135,8 @@ object Goals {
             nextAgent = next?.str("agent"),
             ship = Ships.parse(g.optJSONObject("ship")),
             check = Checks.parse(g.optJSONObject("check")),
+            models = Models.parse(g),
+            resolvedModels = Models.parseResolved(g),
         )
     }
 
@@ -176,11 +182,11 @@ object Goals {
     }
 
     /** The checks on a new goal, as Sindri's: a title of at most 200, at most 4 projects. */
-    fun checkNew(title: String, repos: List<String>): String? = when {
+    fun checkNew(title: String, repos: List<String>, models: GoalModels = GoalModels()): String? = when {
         title.isBlank() -> "What should be done?"
         title.trim().length > 200 -> "At most 200 characters; put the rest on the desktop as context"
         repos.size > 4 -> "At most 4 projects"
-        else -> null
+        else -> Models.checkAll(models)
     }
 
     private fun JSONObject.str(k: String): String? = if (has(k) && !isNull(k)) (opt(k) as? String)?.ifEmpty { null } else null
