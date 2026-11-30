@@ -48,7 +48,7 @@ object Models {
     fun check(phase: String, value: String): String? {
         val v = value.trim()
         if (v.isEmpty() || v in ALIASES) return null
-        if (Regex("^claude-[A-Za-z0-9._-]+$").matches(v)) return null
+        if (Regex("^claude-[a-z0-9][a-z0-9.-]{0,60}(\\[1m\\])?$").matches(v)) return null
         return "models.$phase must be an alias (${ALIASES.joinToString(", ")}) or a full model id starting with claude-"
     }
 
