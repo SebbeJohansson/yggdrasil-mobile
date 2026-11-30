@@ -23,6 +23,8 @@ data class GoalPart(
     val lastActivity: Long = 0,
     /** Sindri's task id: a restarted part has a newer one. */
     val taskId: Long = 0,
+    /** plan while a planning agent runs (no branch yet), code otherwise; an older Sindri says nothing, which is code. */
+    val kind: String = "code",
 )
 
 data class MachineGoal(
@@ -129,7 +131,7 @@ object Goals {
                 val agent = t.str("agent") ?: return@mapNotNull null
                 GoalPart(t.str("repo"), agent, t.str("status") ?: "", t.str("label"),
                     branch = t.str("branch"), merged = t.optBoolean("merged"), result = t.str("result"), lastActivity = t.optLong("lastActivity"),
-                    taskId = t.optLong("id"))
+                    taskId = t.optLong("id"), kind = t.str("kind") ?: "code")
             }.let(::currentParts),
             closed = g.has("closedAt") && !g.isNull("closedAt"),
             nextAgent = next?.str("agent"),
@@ -157,8 +159,8 @@ object Goals {
     }
 
     /** What a part's status says, in words. */
-    fun partLabel(status: String): String = when (status) {
-        "running" -> "working"
+    fun partLabel(status: String, kind: String = "code"): String = when (status) {
+        "running" -> if (kind == "plan") "planning" else "working"
         "scheduled" -> "waiting on Claude usage"
         "needs-you" -> "needs you"
         "failed" -> "failed"

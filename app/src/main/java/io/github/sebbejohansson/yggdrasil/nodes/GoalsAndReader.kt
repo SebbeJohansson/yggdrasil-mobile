@@ -178,7 +178,7 @@ private fun GoalRow(g: MachineGoal, onOpen: () -> Unit, quick: @Composable () ->
             Text(goalLabel(g), style = HudText.meta.copy(color = color))
         }
         val parts = if (g.parts.isEmpty()) g.repos.joinToString(" · ").ifEmpty { "no project yet" }
-            else g.parts.joinToString(" · ") { p -> "${p.repo ?: p.label ?: "part"} ${Goals.partLabel(p.status)}${if (p.merged) " ✓" else ""}" }
+            else g.parts.joinToString(" · ") { p -> "${p.repo ?: p.label ?: "part"} ${Goals.partLabel(p.status, p.kind)}${if (p.merged) " ✓" else ""}" }
         Text(parts, style = HudText.meta, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (g.nextText.isNotBlank() && !g.closed && g.state != "merged") Text(g.nextText, style = HudText.meta.copy(color = color), maxLines = 2, overflow = TextOverflow.Ellipsis)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

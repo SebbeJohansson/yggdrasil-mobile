@@ -338,7 +338,7 @@ private fun PartCard(
     Column(Modifier.fillMaxWidth().leftStripe(if (focus) Hud.yellow else color).padding(start = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(p.repo ?: p.label ?: "part", style = HudText.body.copy(color = Hud.text), modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(Goals.partLabel(p.status), style = HudText.meta.copy(color = color))
+            Text(Goals.partLabel(p.status, p.kind), style = HudText.meta.copy(color = color))
         }
         p.branch?.let { Text("${it}${if (p.merged) " · merged" else ""}", style = HudText.meta.copy(fontFamily = HudFonts.mono)) }
         val a = agent
