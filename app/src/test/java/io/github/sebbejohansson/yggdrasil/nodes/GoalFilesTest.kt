@@ -6,7 +6,13 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import android.app.Application
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
 class GoalFilesTest {
     @Test fun readsPicturesAndOtherFilesFromTheGoal() {
         val g = Goals.parseOne("""{"id":3,"title":"t","repos":["a"],"state":"draft","images":[
