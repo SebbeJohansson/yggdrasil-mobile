@@ -107,6 +107,15 @@ open class MachineClient(private val machine: Machine, private val token: String
         return Goals.parseOne(call("sindri", "POST", "/v1/goals", body))
     }
 
+    /**
+     * Attaches a file to a goal as context (POST /v1/goals/{id}/images, base64 in JSON): a picture
+     * is a design, any other file background for the agents; Sindri decides which from the name.
+     */
+    fun addGoalFile(goal: Long, name: String, data: ByteArray) {
+        call("sindri", "POST", "/v1/goals/$goal/images",
+            JSONObject().put("name", name).put("data", java.util.Base64.getEncoder().encodeToString(data)), timeoutMs = 60_000)
+    }
+
     /** Changes which model each phase runs on (PATCH /v1/goals/{id}); `models` replaces the whole object. */
     fun setGoalModels(id: Long, models: GoalModels): MachineGoal? =
         Goals.parseOne(call("sindri", "PATCH", "/v1/goals/$id", models.toJson(), timeoutMs = 15_000))

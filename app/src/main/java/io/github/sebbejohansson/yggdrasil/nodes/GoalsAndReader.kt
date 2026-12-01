@@ -72,6 +72,19 @@ fun MachineGoals(d: DeviceSessions, goals: List<MachineGoal>, vm: CodeViewModel,
     var repos by remember(d.device) { mutableStateOf(listOf<String>()) }
     var adding by remember(d.device) { mutableStateOf(false) }
     var models by remember(d.device) { mutableStateOf(GoalModels()) }
+    var files by remember(d.device) { mutableStateOf(listOf<Pair<String, ByteArray>>()) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val picker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        var next = files
+        val problems = mutableListOf<String>()
+        uris.forEach { uri ->
+            val (name, data) = readPicked(context, uri)
+            val problem = Goals.checkFile(name, data?.size?.toLong() ?: 0, next.size)
+            if (problem != null || data == null) problems += problem ?: "Couldn't read $name" else next = next + (name to data)
+        }
+        files = next
+        note = problems.firstOrNull()
+    }
     var importing by remember(d.device) { mutableStateOf(false) }
     var cloning by remember(d.device) { mutableStateOf(false) }
     var repo by remember(d.device) { mutableStateOf("") }
@@ -112,6 +125,14 @@ fun MachineGoals(d: DeviceSessions, goals: List<MachineGoal>, vm: CodeViewModel,
                     }
                 }
             }
+            HudLabel("Context files (optional, any type)", color = Hud.overlay2)
+            files.forEach { (n, b) ->
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("$n · ${Goals.size(b.size.toLong())}", style = HudText.small.copy(color = Hud.text), modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    HudButton("Remove", { files = files.filter { it.first != n || it.second !== b } }, kind = HudButtonKind.SMALL)
+                }
+            }
+            HudButton("Attach files", { picker.launch(arrayOf("*/*")) }, kind = HudButtonKind.SMALL)
             HudLabel("Models (optional)", color = Hud.overlay2)
             GoalModelsEditor(models) { models = it }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -123,9 +144,16 @@ fun MachineGoals(d: DeviceSessions, goals: List<MachineGoal>, vm: CodeViewModel,
                         val t = title
                         val r = repos
                         val m = models
+                        val attach = files
                         scope.launch {
-                            note = vm.onGoal(d.device) { it.createGoal(t, r, models = m) }
-                            if (note == null) { title = ""; repos = emptyList(); models = GoalModels(); adding = false }
+                            var failed = listOf<String>()
+                            note = vm.onGoal(d.device) { c ->
+                                val goal = c.createGoal(t, r, models = m)
+                                // The goal exists once it is created; a file that fails is told, not retried silently.
+                                if (goal != null) failed = attach.mapNotNull { (n, b) -> runCatching { c.addGoalFile(goal.id, n, b) }.exceptionOrNull()?.let { "$n: ${it.message}" } }
+                            }
+                            if (note == null) { title = ""; repos = emptyList(); models = GoalModels(); files = emptyList(); adding = false }
+                            if (failed.isNotEmpty()) note = "Goal made, but not attached: " + failed.joinToString("; ")
                         }
                     }
                 }, kind = HudButtonKind.SMALL)
@@ -288,4 +316,25 @@ private fun EntryView(e: TranscriptEntry) {
             e.output?.takeIf { it.isNotBlank() }?.let { Text(it, style = HudText.meta.copy(color = Hud.overlay2), maxLines = 8, overflow = TextOverflow.Ellipsis) }
         }
     }
+}
+
+/** A picked document's display name and bytes (null when unreadable or over Sindri's size, which is checked after). */
+private fun readPicked(context: android.content.Context, uri: android.net.Uri): Pair<String, ByteArray?> {
+    val name = context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+        if (it.moveToFirst()) it.getString(0) else null
+    } ?: (uri.lastPathSegment ?: "file")
+    val data = runCatching {
+        context.contentResolver.openInputStream(uri)?.use { s ->
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            while (true) {
+                val n = s.read(buf)
+                if (n < 0) break
+                out.write(buf, 0, n)
+                if (out.size() > Goals.MAX_FILE_BYTES) return@use ByteArray(Goals.MAX_FILE_BYTES + 1)
+            }
+            out.toByteArray()
+        }
+    }.getOrNull()
+    return name to data
 }

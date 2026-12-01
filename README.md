@@ -261,7 +261,9 @@ Each machine's other parts are asked the same way, each on its own port:
   needs next; **Done (n)** folds away the merged and closed ones. **Start**
   starts a draft that names its projects, **Resume** retries one waiting on
   Claude usage, and **New goal** makes a draft in up to 4 of its projects,
-  with an optional model per phase (plan, code, other agents: an alias such
+  with context files (**Attach files**: pictures or any other file, up to 8
+  of 10 MB each, sent to Sindri once the draft exists; **Open** lists them
+  in a Context files card), an optional model per phase (plan, code, other agents: an alias such
   as opus or sonnet, or a full model id) and an Auto switch. A goal's Models
   card shows what each phase resolved to and which rule decided it, and
   **Change models** edits them; running agents keep their model.

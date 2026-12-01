@@ -8,8 +8,21 @@ import org.json.JSONObject
  * repos, as the desktop widget's Goals page shows them. The phone lists them,
  * opens one (GoalDialog) to answer its agents, reply, review and merge each
  * part's branch, restart a part, close or reopen it, and ship it (Ships);
- * races and pictures stay on the desktop.
+ * races stay on the desktop. Its context files (pictures and any other file,
+ * Sindri's /v1/goals/{id}/images) are listed there and attached from the
+ * new-goal form.
  */
+data class GoalFile(
+    val id: Long,
+    val name: String,
+    val mediaType: String,
+    /** design, current or context. */
+    val kind: String,
+    val bytes: Long,
+) {
+    val isPicture: Boolean get() = mediaType.startsWith("image/")
+}
+
 data class GoalPart(
     val repo: String?,
     val agent: String,
@@ -49,6 +62,8 @@ data class MachineGoal(
     val models: GoalModels = GoalModels(),
     /** What each phase resolved to and by which rule (Sindri's resolvedModels); empty from an older Sindri. */
     val resolvedModels: Map<String, ResolvedModel> = emptyMap(),
+    /** Its context files, pictures and others, oldest first; empty from an older Sindri. */
+    val files: List<GoalFile> = emptyList(),
 ) {
     /** A draft that names its projects can be started from here. */
     val startable: Boolean get() = state == "draft" && repos.isNotEmpty()
@@ -139,6 +154,10 @@ object Goals {
             check = Checks.parse(g.optJSONObject("check")),
             models = Models.parse(g),
             resolvedModels = Models.parseResolved(g),
+            files = g.optJSONArray("images").objects().mapNotNull { i ->
+                val fid = i.optLong("id").takeIf { it > 0 } ?: return@mapNotNull null
+                GoalFile(fid, i.str("name") ?: return@mapNotNull null, i.str("mediaType") ?: "", i.str("kind") ?: "context", i.optLong("bytes"))
+            },
         )
     }
 
@@ -189,6 +208,26 @@ object Goals {
         title.trim().length > 200 -> "At most 200 characters; put the rest on the desktop as context"
         repos.size > 4 -> "At most 4 projects"
         else -> Models.checkAll(models)
+    }
+
+    /** Sindri's limits on a goal's files: 10 MB each, 8 a goal, a name of at most 200. */
+    const val MAX_FILE_BYTES = 10 shl 20
+    const val MAX_FILES = 8
+
+    /** Why [name] of [bytes] can't be attached (given [already] chosen), or null. Sindri takes any file type. */
+    fun checkFile(name: String, bytes: Long, already: Int): String? = when {
+        name.isBlank() || name.length > 200 -> "A file name must be 1 to 200 characters"
+        bytes <= 0 -> "$name is empty"
+        bytes > MAX_FILE_BYTES -> "$name is over 10 MB"
+        already >= MAX_FILES -> "At most $MAX_FILES files on a goal"
+        else -> null
+    }
+
+    /** 1.5 KB, 2 MB: a file's size for a row. */
+    fun size(bytes: Long): String = when {
+        bytes < 1024 -> "$bytes B"
+        bytes < 1024 * 1024 -> "%.1f KB".format(java.util.Locale.US, bytes / 1024.0)
+        else -> "%.1f MB".format(java.util.Locale.US, bytes / 1048576.0)
     }
 
     private fun JSONObject.str(k: String): String? = if (has(k) && !isNull(k)) (opt(k) as? String)?.ifEmpty { null } else null

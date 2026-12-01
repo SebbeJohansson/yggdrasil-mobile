@@ -121,6 +121,7 @@ fun GoalDialog(d: DeviceSessions, goalId: Long, vm: CodeViewModel, onRead: (Read
                 goal.parts.forEach { p ->
                     PartCard(d, goal, p, vm, shots, focus = p.agent == goal.nextAgent, onRead = onRead, act = ::act)
                 }
+                if (goal.files.isNotEmpty()) GoalFilesCard(goal)
                 GoalModelsCard(goal, busy, act = ::act)
                 if (goal.parts.isNotEmpty()) GoalUsageCard(d, goal, vm)
             }
@@ -630,4 +631,16 @@ internal fun goalStateColor(state: String): Color = when (state) {
     "done" -> Hud.cyan
     "merged" -> Hud.green
     else -> Hud.overlay0
+}
+
+/** A goal's context files: pictures and any other file, each with its kind and size. */
+@Composable
+private fun GoalFilesCard(goal: MachineGoal) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        HudLabel("Context files (${goal.files.size})", color = Hud.overlay2)
+        goal.files.forEach { f ->
+            Text("${if (f.isPicture) "Picture" else "File"} · ${f.name} · ${Goals.size(f.bytes)}",
+                style = HudText.small.copy(color = Hud.text), maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
+    }
 }
