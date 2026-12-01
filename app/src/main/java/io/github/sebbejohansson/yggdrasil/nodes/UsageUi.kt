@@ -71,10 +71,10 @@ fun UsageBreakdown(r: UsageReport, partName: (String) -> String = { it }) {
     Text(Usage.line(r.total), style = HudText.small.copy(color = Hud.text))
     Usage.cacheLine(r.total)?.let { Text(it, style = HudText.meta) }
     UsageRows("Developing and checks", r.byPurpose, Usage::purposeLabel, showEmpty = true)
-    UsageRows("Claude and Copilot", r.byEngine) { it.replaceFirstChar { c -> c.uppercase() } }
+    UsageRows("Claude and Copilot", r.byEngine, name = { it.replaceFirstChar { c -> c.uppercase() } })
     UsageRows("By part", r.byAgent, partName)
     UsageRows("By feature", r.byCaller, Usage::callerLabel)
-    UsageRows("Models", r.byModel) { it.ifEmpty { "not said" } }
+    UsageRows("Models", r.byModel, name = { it.ifEmpty { "not said" } })
 }
 
 @Composable
