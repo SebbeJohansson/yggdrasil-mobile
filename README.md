@@ -304,7 +304,8 @@ Each machine's other parts are asked the same way, each on its own port:
   the repo, the small fixes the checker made itself, what it saw wrong in
   the pictures, and what went back to which repo. A failed check goes back to
   the parts and runs again when they finish; out of rounds, the goal needs
-  you. **Check again** starts a fresh check now, and **Ship anyway** (pressed
+  you. **Read session** on the card opens the checking agent's transcript,
+  like a part's Read. **Check again** starts a fresh check now, and **Ship anyway** (pressed
   twice) ships past a check that failed or needs you.
 - **Shipping:** each machine reached directly whose Yggdrasil ships goals
   has a Shipping card: fix rounds per pull request (0 to 10), whether the

@@ -112,7 +112,7 @@ fun GoalDialog(d: DeviceSessions, goalId: Long, vm: CodeViewModel, onRead: (Read
                 ShipActions(goal, busy, confirmShip, { confirmShip = it }, confirmApprove, { confirmApprove = it },
                     confirmForce, { confirmForce = it }, act = ::act)
                 note?.let { Text(it, style = HudText.meta.copy(color = Hud.cyan)) }
-                goal.check?.let { CheckCard(goal, it, busy, act = ::act) }
+                goal.check?.let { CheckCard(d, goal, it, busy, onRead = onRead, act = ::act) }
                 goal.ship?.let { ShipCard(it) }
                 if (goal.parts.isEmpty()) {
                     Text(if (goal.repos.isEmpty()) "A draft with no project: give it one on the desktop, or make a new goal with one."
@@ -240,10 +240,11 @@ private fun ShipCard(ship: GoalShip) {
  * amber when it failed or needs you), rounds and note, each requirement
  * ticked or crossed with why and the repo, what the checker fixed itself,
  * what it saw wrong in the pictures, what went back to which repo, and
- * Check again.
+ * Read session (the checking agent's transcript) and Check again.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CheckCard(goal: MachineGoal, check: GoalCheck, busy: Boolean, act: (String, String, (MachineClient) -> Unit) -> Unit) {
+internal fun CheckCard(d: DeviceSessions, goal: MachineGoal, check: GoalCheck, busy: Boolean, onRead: (ReadTarget) -> Unit, act: (String, String, (MachineClient) -> Unit) -> Unit) {
     val color = checkColor(check.state)
     Column(Modifier.fillMaxWidth().leftStripe(color).padding(start = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -272,9 +273,15 @@ private fun CheckCard(goal: MachineGoal, check: GoalCheck, busy: Boolean, act: (
                 b.missing.forEach { Text("· $it", style = HudText.meta.copy(color = Hud.text)) }
             }
         }
-        if (Checks.canRecheck(goal)) HudButton("Check again",
-            { act("Starting a fresh check…", "Checking again in a fresh agent.") { it.recheckGoal(goal.id) } },
-            kind = HudButtonKind.SMALL, enabled = !busy)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            // The checking agent is a session like a part's, so it is read the same way.
+            check.agent?.takeIf { it.isNotBlank() }?.let { agent ->
+                HudButton("Read session", { onRead(ReadTarget(d.device, d.title, agent, null, "${goal.title} · check")) }, kind = HudButtonKind.SMALL)
+            }
+            if (Checks.canRecheck(goal)) HudButton("Check again",
+                { act("Starting a fresh check…", "Checking again in a fresh agent.") { it.recheckGoal(goal.id) } },
+                kind = HudButtonKind.SMALL, enabled = !busy)
+        }
     }
 }
 
