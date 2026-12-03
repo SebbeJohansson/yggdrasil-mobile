@@ -48,6 +48,7 @@ import io.github.sebbejohansson.yggdrasil.nodes.Machine
 import io.github.sebbejohansson.yggdrasil.nodes.MachineClient
 import io.github.sebbejohansson.yggdrasil.nodes.MachineGoal
 import io.github.sebbejohansson.yggdrasil.nodes.MachineGoals
+import io.github.sebbejohansson.yggdrasil.nodes.SyncedGoals
 import io.github.sebbejohansson.yggdrasil.nodes.ReadTarget
 import io.github.sebbejohansson.yggdrasil.nodes.TranscriptDialog
 import io.github.sebbejohansson.yggdrasil.nodes.MachineService
@@ -379,8 +380,8 @@ private fun DevicePanel(
             cloud.forEach { c -> CloudItem(d, c, drive, s.asked, vm, now, phone, phoneState) }
             ArchivedList(d.device, archivedCloud.map { it.id to it.task }, vm)
         }
-        // A machine reached directly: its goals too.
-        if (d.direct) MachineGoals(d, s.goals[d.device].orEmpty(), vm, onRead)
+        // A machine reached directly: its goals too, to act on. Any other: as its Sága last sent them, to look at.
+        if (d.direct) MachineGoals(d, s.goals[d.device].orEmpty(), vm, onRead) else if (d.goals.isNotEmpty()) SyncedGoals(d)
     }
 }
 
