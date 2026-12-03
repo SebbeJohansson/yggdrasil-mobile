@@ -118,6 +118,9 @@ object Goals {
     /** TODO reads one project, so it needs one; Linear and GitHub take one or none. */
     fun canList(from: String, project: String?): Boolean = from != "todo" || project != null
 
+    /** A machine's goals that could not be read, in a line: not the same as having none. */
+    fun notRead(machine: String, error: String): String = "Couldn't read the goals on $machine: ${error.take(200)}"
+
     /** The repos of the goal made from [c]: its own, else the ones picked. */
     fun importRepos(c: GoalCandidate, picked: List<String>): List<String> = c.repos.ifEmpty { picked }
 

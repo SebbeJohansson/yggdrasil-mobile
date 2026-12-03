@@ -65,7 +65,7 @@ data class ReadTarget(
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun MachineGoals(d: DeviceSessions, goals: List<MachineGoal>, vm: CodeViewModel, onRead: (ReadTarget) -> Unit) {
+fun MachineGoals(d: DeviceSessions, goals: List<MachineGoal>, vm: CodeViewModel, onRead: (ReadTarget) -> Unit, error: String? = null) {
     val scope = rememberCoroutineScope()
     var note by remember(d.device) { mutableStateOf<String?>(null) }
     var title by remember(d.device) { mutableStateOf("") }
@@ -98,7 +98,11 @@ fun MachineGoals(d: DeviceSessions, goals: List<MachineGoal>, vm: CodeViewModel,
     opened?.let { id -> GoalDialog(d, id, vm, onRead) { opened = null } }
 
     HudLabel("Goals")
-    if (inPlay.isEmpty()) Text("No goals in play there.", style = HudText.small.copy(color = Hud.overlay0))
+    when {
+        // Not read is not none: say why, or a Sindri that failed looks like an empty one.
+        error != null -> Text(Goals.notRead(label, error), style = HudText.small.copy(color = Hud.amber))
+        inPlay.isEmpty() -> Text("No goals in play there.", style = HudText.small.copy(color = Hud.overlay0))
+    }
     inPlay.forEach { g -> GoalRow(g, onOpen = { opened = g.id }) {
         if (g.startable) HudButton("Start", { scope.launch { note = vm.onGoal(d.device) { it.startGoal(g.id) } } }, kind = HudButtonKind.SMALL)
         if (g.resumable) HudButton("Resume", { scope.launch { note = vm.onGoal(d.device) { it.resumeGoal(g.id) } } }, kind = HudButtonKind.SMALL)
