@@ -1,5 +1,10 @@
 package io.github.sebbejohansson.yggdrasil.saga
 
+import io.github.sebbejohansson.yggdrasil.nodes.GoalCheck
+import io.github.sebbejohansson.yggdrasil.nodes.GoalPart
+import io.github.sebbejohansson.yggdrasil.nodes.GoalShip
+import io.github.sebbejohansson.yggdrasil.nodes.MachineGoal
+import io.github.sebbejohansson.yggdrasil.nodes.ShipPart
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Duration
@@ -80,6 +85,14 @@ data class DeviceSessions(
     val direct: Boolean = false,
     /** It answered for its projects; false when the call failed, so an empty [projects] is not read as none cloned. */
     val projectsAnswered: Boolean = true,
+    /**
+     * Its goals as its Sága last sent them (every open one and those finished
+     * in the last week), to see how they go when the machine can't be reached
+     * directly. Look only: a goal is acted on through the machine's own
+     * Sindri. Empty from a machine whose Sága is older, and for one reached
+     * directly, whose goals are read from it (CodeUiState.goals).
+     */
+    val goals: List<MachineGoal> = emptyList(),
 ) {
     /** Whether it carries out what [me] asks. */
     fun drivableBy(me: String) = me in driveFrom
@@ -108,8 +121,55 @@ data class DeviceSessions(
                 driveFrom = o.optJSONArray("driveFrom").strings(),
                 herdr = o.optBoolean("herdr"),
                 errors = o.optJSONObject("errors")?.let { e -> e.keys().asSequence().mapNotNull { k -> e.str(k)?.let { k to it } }.toMap() } ?: emptyMap(),
+                goals = o.optJSONArray("goals").objects().mapNotNull(::goal),
             )
         }.getOrNull()
+
+        /** A goal as Sága sends it (Yggdrasil's saga/goals.go), in the shape the goals UI reads. */
+        internal fun goal(g: JSONObject): MachineGoal? {
+            val id = g.optLong("id", -1).takeIf { it >= 0 } ?: return null
+            val title = g.str("title") ?: return null
+            val next = g.optJSONObject("next")
+            val state = g.str("state") ?: "draft"
+            return MachineGoal(
+                id = id,
+                title = title,
+                repos = g.optJSONArray("repos").strings(),
+                state = state,
+                nextAction = next?.str("action") ?: "none",
+                nextText = next?.str("text") ?: "",
+                parts = g.optJSONArray("parts").objects().mapNotNull { p ->
+                    val status = p.str("status") ?: return@mapNotNull null
+                    GoalPart(
+                        repo = p.str("repo"), agent = "", status = status, label = null,
+                        branch = p.str("branch"), merged = p.optBoolean("merged"), result = p.str("result"),
+                        lastActivity = p.optLong("lastActivity"), kind = p.str("kind") ?: "code",
+                    )
+                },
+                closed = state == "closed" || g.optLong("closedAt") > 0,
+                ship = g.optJSONObject("ship")?.let { sh ->
+                    val shipState = sh.str("state") ?: return@let null
+                    GoalShip(
+                        goalId = id, state = shipState, by = "", startedAt = 0, updatedAt = 0, note = sh.str("note"),
+                        parts = sh.optJSONArray("parts").objects().mapNotNull { p ->
+                            val repo = p.str("repo") ?: return@mapNotNull null
+                            ShipPart(
+                                repo = repo, agent = "", url = p.str("url"), mode = "sindri", ci = p.str("ci"), review = p.str("review"),
+                                conflicts = false, merged = p.optBoolean("merged"), rounds = 0, fixing = false, error = null,
+                                nativeState = null, nativeVersion = null,
+                            )
+                        },
+                    )
+                },
+                check = g.optJSONObject("check")?.let { c ->
+                    val checkState = c.str("state") ?: return@let null
+                    GoalCheck(
+                        goalId = id, state = checkState, round = c.optInt("round"), signature = "", agent = null,
+                        startedAt = 0, endedAt = c.optLong("endedAt").takeIf { it > 0 }, note = c.str("note"), verdict = null,
+                    )
+                },
+            )
+        }
 
         private fun session(s: JSONObject): RemoteSession? {
             val id = s.str("id") ?: return null

@@ -48,6 +48,7 @@ import io.github.sebbejohansson.yggdrasil.nodes.Machine
 import io.github.sebbejohansson.yggdrasil.nodes.MachineClient
 import io.github.sebbejohansson.yggdrasil.nodes.MachineGoal
 import io.github.sebbejohansson.yggdrasil.nodes.MachineGoals
+import io.github.sebbejohansson.yggdrasil.nodes.SyncedGoals
 import io.github.sebbejohansson.yggdrasil.nodes.ReadTarget
 import io.github.sebbejohansson.yggdrasil.nodes.TranscriptDialog
 import io.github.sebbejohansson.yggdrasil.nodes.MachineService
@@ -89,6 +90,8 @@ data class CodeUiState(
     val latest: String? = null,
     /** Each machine's goals in play, by machine id: only for machines reached directly. */
     val goals: Map<String, List<MachineGoal>> = emptyMap(),
+    /** Why a machine's goals could not be read last time, by machine id. */
+    val goalsErrors: Map<String, String> = emptyMap(),
     /** Sessions archived on this phone, by Archive.key, with when (SessionArchive). */
     val archived: Map<String, Instant> = emptyMap(),
 )
@@ -112,12 +115,13 @@ class CodeViewModel(
         combine(saga.sessionChanges.flow, saga.status) { _, status -> status },
         machines.sessions,
         machines.status,
-        combine(machines.asked, machines.latest, machines.goals) { a, l, g -> Triple(a, l, g) },
+        combine(machines.asked, machines.latest, combine(machines.goals, machines.goalsErrors) { g, e -> g to e }) { a, l, g -> Triple(a, l, g) },
         archive.archived,
     ) { status, direct, machineStatus, more, archived -> Triple(status, direct, Triple(machineStatus, more, archived)) }
         .mapLatest { (status, direct, rest) ->
             val (machineStatus, more, archived) = rest
-            val (directAsked, latest, goals) = more
+            val (directAsked, latest, goalsRead) = more
+            val (goals, goalsErrors) = goalsRead
             val reached = direct.map { it.device }.toSet()
             CodeUiState(
                 me = settings.device,
@@ -127,6 +131,7 @@ class CodeViewModel(
                 machines = machineStatus,
                 latest = latest,
                 goals = goals,
+                goalsErrors = goalsErrors,
                 archived = archived,
             )
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CodeUiState())
@@ -379,8 +384,8 @@ private fun DevicePanel(
             cloud.forEach { c -> CloudItem(d, c, drive, s.asked, vm, now, phone, phoneState) }
             ArchivedList(d.device, archivedCloud.map { it.id to it.task }, vm)
         }
-        // A machine reached directly: its goals too.
-        if (d.direct) MachineGoals(d, s.goals[d.device].orEmpty(), vm, onRead)
+        // A machine reached directly: its goals too, to act on. Any other: as its Sága last sent them, to look at.
+        if (d.direct) MachineGoals(d, s.goals[d.device].orEmpty(), vm, onRead, s.goalsErrors[d.device]) else if (d.goals.isNotEmpty()) SyncedGoals(d)
     }
 }
 

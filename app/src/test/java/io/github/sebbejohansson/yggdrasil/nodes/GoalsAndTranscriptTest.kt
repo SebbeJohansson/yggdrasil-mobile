@@ -84,10 +84,11 @@ class GoalsAndTranscriptTest {
         override fun set(token: String?) { value = token }
     }
 
-    private class FakeClient(machine: Machine, private val work: Boolean = false) : MachineClient(machine, "t") {
+    private class FakeClient(machine: Machine, private val work: Boolean = false, private val goalsDown: Boolean = false) : MachineClient(machine, "t") {
         val calls = mutableListOf<String>()
         override fun call(part: String, method: String, path: String, body: JSONObject?, timeoutMs: Int): String {
             calls += "$part $method $path${body?.let { " $it" } ?: ""}"
+            if (goalsDown && path == "/v1/goals" && method == "GET") throw java.io.IOException("VPS's sindri answered 500: database is locked")
             return when {
                 path == "/health" -> """{"version":"v0.2.1"${if (work) ""","work":true""" else ""}}"""
                 path == "/v1/sessions" -> """{"claude":{"sessions":[]},"herdr":{"from":"off"}}"""
@@ -103,12 +104,26 @@ class GoalsAndTranscriptTest {
         }
     }
 
-    private fun service(work: Boolean, clients: MutableList<FakeClient>): MachineService {
+    private fun service(work: Boolean, clients: MutableList<FakeClient>, goalsDown: Boolean = false): MachineService {
         val vaults = mutableMapOf<String, MemoryVault>()
         val settings = MachineSettings(RuntimeEnvironment.getApplication()) { id -> vaults.getOrPut(id) { MemoryVault() } }
         settings.save(vps, "t")
         return MachineService(settings, me = { "phone" }, clock = Clock.fixed(Instant.EPOCH, ZoneOffset.UTC), io = kotlinx.coroutines.Dispatchers.Unconfined,
-            clientFor = { m, _ -> FakeClient(m, work).also { clients += it } })
+            clientFor = { m, _ -> FakeClient(m, work, goalsDown).also { clients += it } })
+    }
+
+    @Test
+    fun `says why a machine's goals were not read, rather than showing none`() = runTest {
+        val machines = service(work = false, mutableListOf(), goalsDown = true)
+        machines.refresh()
+        assertNull(machines.goals.value["vps"])
+        val error = machines.goalsErrors.value["vps"]!!
+        assertTrue(error, "database is locked" in error)
+        assertTrue(Goals.notRead("VPS", error).startsWith("Couldn't read the goals on VPS: "))
+
+        val fine = service(work = false, mutableListOf())
+        fine.refresh()
+        assertTrue(fine.goalsErrors.value.isEmpty())
     }
 
     @Test

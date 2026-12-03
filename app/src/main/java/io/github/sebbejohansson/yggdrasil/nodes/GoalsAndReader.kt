@@ -65,7 +65,7 @@ data class ReadTarget(
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun MachineGoals(d: DeviceSessions, goals: List<MachineGoal>, vm: CodeViewModel, onRead: (ReadTarget) -> Unit) {
+fun MachineGoals(d: DeviceSessions, goals: List<MachineGoal>, vm: CodeViewModel, onRead: (ReadTarget) -> Unit, error: String? = null) {
     val scope = rememberCoroutineScope()
     var note by remember(d.device) { mutableStateOf<String?>(null) }
     var title by remember(d.device) { mutableStateOf("") }
@@ -98,7 +98,11 @@ fun MachineGoals(d: DeviceSessions, goals: List<MachineGoal>, vm: CodeViewModel,
     opened?.let { id -> GoalDialog(d, id, vm, onRead) { opened = null } }
 
     HudLabel("Goals")
-    if (inPlay.isEmpty()) Text("No goals in play there.", style = HudText.small.copy(color = Hud.overlay0))
+    when {
+        // Not read is not none: say why, or a Sindri that failed looks like an empty one.
+        error != null -> Text(Goals.notRead(label, error), style = HudText.small.copy(color = Hud.amber))
+        inPlay.isEmpty() -> Text("No goals in play there.", style = HudText.small.copy(color = Hud.overlay0))
+    }
     inPlay.forEach { g -> GoalRow(g, onOpen = { opened = g.id }) {
         if (g.startable) HudButton("Start", { scope.launch { note = vm.onGoal(d.device) { it.startGoal(g.id) } } }, kind = HudButtonKind.SMALL)
         if (g.resumable) HudButton("Resume", { scope.launch { note = vm.onGoal(d.device) { it.resumeGoal(g.id) } } }, kind = HudButtonKind.SMALL)
@@ -214,6 +218,49 @@ private fun GoalRow(g: MachineGoal, onOpen: () -> Unit, quick: @Composable () ->
             quick()
         }
     }
+}
+
+/**
+ * A machine's goals as its Sága last sent them through Mímir, for a machine
+ * this phone can't reach directly: how each goes, its parts, check and pull
+ * requests. Look only; starting, answering and shipping take the machine
+ * itself (add it under Settings → Connection → Machines to do them from here).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SyncedGoals(d: DeviceSessions) {
+    val uri = androidx.compose.ui.platform.LocalUriHandler.current
+    var showDone by remember(d.device) { mutableStateOf(false) }
+    val inPlay = Goals.inPlay(d.goals)
+    val finished = Goals.finished(d.goals)
+    HudLabel("Goals")
+    if (inPlay.isEmpty()) Text("No goals in play there.", style = HudText.small.copy(color = Hud.overlay0))
+    val row: @Composable (MachineGoal) -> Unit = { g ->
+        val color = if (g.closed) Hud.overlay0 else goalColor(g)
+        Column(Modifier.fillMaxWidth().leftStripe(color).padding(start = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(g.title, style = HudText.small.copy(color = Hud.text), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text(goalLabel(g), style = HudText.meta.copy(color = color))
+            }
+            val parts = if (g.parts.isEmpty()) g.repos.joinToString(" · ").ifEmpty { "no project yet" }
+                else g.parts.joinToString(" · ") { p -> "${p.repo ?: "part"} ${Goals.partLabel(p.status, p.kind)}${if (p.merged) " ✓" else ""}" }
+            Text(parts, style = HudText.meta, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (g.nextText.isNotBlank() && !g.closed && g.state != "merged") Text(g.nextText, style = HudText.meta.copy(color = color), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            g.check?.let { c -> Text("Check: ${c.state}${if (c.round > 0) " (round ${c.round})" else ""}", style = HudText.meta) }
+            val prs = g.ship?.parts.orEmpty().filter { it.url != null }
+            if (prs.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                prs.forEach { p ->
+                    HudButton("${p.repo} PR${if (p.merged) " ✓" else p.ci?.let { " · CI $it" } ?: ""}", { runCatching { uri.openUri(p.url!!) } }, kind = HudButtonKind.SMALL)
+                }
+            }
+        }
+    }
+    inPlay.forEach { row(it) }
+    if (finished.isNotEmpty()) {
+        HudButton(if (showDone) "Hide done" else "Done (${finished.size})", { showDone = !showDone }, kind = HudButtonKind.SMALL)
+        if (showDone) finished.forEach { row(it) }
+    }
+    Text("As ${d.title} last sent them. To start, answer or ship one, add ${d.title} under Settings → Connection → Machines.", style = HudText.meta)
 }
 
 /** How much of the end of a transcript is read: hours of a session, a few hundred KB. */

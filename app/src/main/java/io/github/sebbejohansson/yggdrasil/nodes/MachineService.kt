@@ -59,6 +59,13 @@ class MachineService(
     /** Each machine's goals (in play, merged and closed), by machine id, as read last time. */
     val goals: StateFlow<Map<String, List<MachineGoal>>> = _goals.asStateFlow()
 
+    private val _goalsErrors = MutableStateFlow<Map<String, String>>(emptyMap())
+    /**
+     * Why a machine's goals could not be read last time, by machine id. Without
+     * it a machine whose Sindri did not answer for goals read as one with none.
+     */
+    val goalsErrors: StateFlow<Map<String, String>> = _goalsErrors.asStateFlow()
+
     private val _asked = MutableStateFlow<List<Asked>>(emptyList())
     /** What was asked of a machine directly, and how it went, newest first. */
     val asked: StateFlow<List<Asked>> = _asked.asStateFlow()
@@ -88,6 +95,7 @@ class MachineService(
         _alerts.value = reads.flatMap { it.alerts }
         _alertsFrom.value = reads.filter { it.alertsRead }.map { it.status.machine.id }.toSet()
         _goals.value = reads.mapNotNull { r -> r.goals?.let { r.status.machine.id to it } }.toMap()
+        _goalsErrors.value = reads.mapNotNull { r -> r.goalsError?.let { r.status.machine.id to it } }.toMap()
         // The phone's own Claude calls go to the first machine that answered and is not a work machine.
         val usageTo = reads.firstOrNull { it.status.health != null && !it.status.refused }?.status?.machine
         if (usageTo != null) runCatching { sendUsage(usageTo) }
@@ -156,6 +164,7 @@ class MachineService(
         val alerts: List<Mirror> = emptyList(),
         val alertsRead: Boolean = false,
         val goals: List<MachineGoal>? = null,
+        val goalsError: String? = null,
     )
 
     /**
@@ -173,12 +182,14 @@ class MachineService(
         val sessions = runCatching { client.sessions(me(), now) }
         val parts = runCatching { client.parts() }.getOrDefault(emptyList())
         val alerts = runCatching { client.alerts() }
+        val goals = runCatching { client.goals() }
         return Read(
             MachineStatus(machine, health, error = sessions.exceptionOrNull()?.let { it.message ?: "sessions not answering" }, parts = parts),
             sessions.getOrNull(),
             alerts.getOrDefault(emptyList()).map { Mirror(machine.id, it.alert, now, directId = it.id, label = machine.label) },
             alertsRead = alerts.isSuccess,
-            goals = runCatching { client.goals() }.getOrNull(),
+            goals = goals.getOrNull(),
+            goalsError = goals.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName },
         )
     }
 
