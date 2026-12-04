@@ -208,6 +208,7 @@ are off.
 - Ratatoskr's gossip
 - learned habits, suggestions, and suggested mutes
 - these built-in rules:
+  - `meeting-prep` (the calendar app reminds you; a rule of your own can ask)
   - `meeting-moved`
   - `alert-impact`
   - `calendar-duplicate` and `calendar-stale`
