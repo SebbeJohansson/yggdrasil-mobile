@@ -76,7 +76,18 @@ class HuginnTest {
         assertEquals("the event is more than an hour old", huginn.reactions().first().reason)
     }
 
-    @Test fun aMeetingSoonAsksNornForABriefAndWaitsOutAMeeting() = runTest {
+    @Test fun noMeetingBriefIsBuiltIn() = runTest {
+        val meeting = CalendarEvent("Vet", now.plus(Duration.ofMinutes(20)), now.plus(Duration.ofMinutes(80)), false, true, false, id = 8)
+        huginn.handle(Sources.calendar(Events.CALENDAR_SOON, meeting, ZoneOffset.UTC))
+        assertTrue(asked.isEmpty())
+        assertTrue(messages.recent(10).isEmpty())
+    }
+
+    @Test fun aMeetingSoonRuleAsksNornForABriefAndWaitsOutAMeeting() = runTest {
+        huginn.create(
+            "Meeting soon", Trigger(Events.CALENDAR_SOON), ActionKind.ASK,
+            "Brief me for my meeting \"{subject}\" at {start}{where}: what it's likely about and what I should bring.{notes}", push = true, hold = true,
+        )
         val meeting = CalendarEvent("Q4 review", now.plus(Duration.ofMinutes(20)), now.plus(Duration.ofMinutes(80)), false, true, false, id = 7, location = "Room 3")
         val due = Sources.calendarDue(listOf(meeting), now)
         assertEquals(listOf(Events.CALENDAR_SOON), due.map { it.first })

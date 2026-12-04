@@ -158,11 +158,12 @@ object Fill {
     operator fun invoke(text: String, fields: Map<String, String>) = placeholder.replace(text) { fields[it.groupValues[1]].orEmpty() }
 }
 
-/** The desktop's built-in rules, as they apply on a phone. */
+/**
+ * The desktop's built-in rules, as they apply on a phone. No meeting brief:
+ * the phone's calendar app already reminds you, and the brief had little to
+ * go on. A "Meeting soon" rule of your own still asks for one.
+ */
 object BuiltIn {
-    private const val BRIEF =
-        "Brief me for my meeting \"{subject}\" at {start}{where}: what it's likely about and what I should bring.{notes}"
-
     val rules = listOf(
         Rule(
             "important-message", "Message from someone who matters",
@@ -171,10 +172,6 @@ object BuiltIn {
         Rule(
             "urgent-message", "Urgent message",
             Trigger(Events.NOTIFICATION, urgent = true, direct = true), ActionKind.NOTIFY, "{from} on {app}: {summary}", builtIn = true,
-        ),
-        Rule(
-            "meeting-prep", "Meeting in the next half hour",
-            Trigger(Events.CALENDAR_SOON), ActionKind.ASK, BRIEF, hold = true, builtIn = true,
         ),
     )
 }

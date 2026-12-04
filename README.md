@@ -475,8 +475,9 @@ The built-in rules can be switched off, but never changed or removed:
   Told with high priority.
 - **Urgent message:** a one-to-one message that says urgent, ASAP,
   emergency, akut or brådskande. Told with urgent priority.
-- **Meeting in the next half hour:** Norn writes a brief from the invite.
-  It waits out the meeting you're in.
+
+There's no built-in meeting brief: the calendar app already reminds you. Add
+a *Meeting soon* rule of your own to have Norn write one from the invite.
 
 As on the desktop:
 
