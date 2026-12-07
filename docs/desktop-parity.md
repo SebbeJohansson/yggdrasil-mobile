@@ -269,7 +269,6 @@ own.
 - Ask's agents, goals, review, races, conduits and auto-allow (local sessions do get their own worktree, as Sindri's agents do, and one session can span several repos, as a goal does, but as one Claude rather than an agent per repo)
 - agents ended by a restart counting as resumable (`5c16922`)
 - `/v1/complete` with privacy levels
-- your prompts, kept
 - `/v1/sessions/recent` and the heatmap
 - a usage ledger of its own: the phone keeps only its own Claude calls, in a
   table, until a paired machine's Sindri takes them (`POST /v1/usage`), and
@@ -419,6 +418,30 @@ default targets.
 - Gjallar and Ratatoskr can't be tricked.
 - During a strike, Loki asks Ratatoskr for a round every 30 s.
 - The blind spots are the phone's own (`K/loki/Loki.kt:190`).
+
+### Hliðskjálf
+
+Ported into the bridge (`bridge`, "Hliðskjálf"; [claude-bridge.md](claude-bridge.md#traces-hliðskjálf)),
+from `D/hlidskjalf/ingest.go`, `plan.go`, `report.go` and `D/cmd/ygg/claude.go`
+(`statusline`): the same tables, the same clips, the same routes and bodies.
+
+**Not on the phone:**
+- the `claude-usage` alert on Gjallar when a plan window passes 80 %
+  (the shares are stored and `GET /v1/plan` answers them; nothing raises
+  the alert yet)
+- a page in the app for traces, usage or tools (the routes are there for one)
+- tokens: one key for every caller, so `POST /v1/attribute` without a
+  `caller` says `app`
+
+**Different:**
+
+| What | Desktop | Phone |
+| --- | --- | --- |
+| Where | its own part, `hlidskjalf.db` under `~/.local/state/yggdrasil` | in the bridge, `~/.ygg-bridge/hlidskjalf.db` |
+| Transcripts | `~/.claude/projects` | every account's `projects/` |
+| Status line and hooks | you add them to `~/.claude/settings.json` | given to each Claude the bridge starts (`--settings`) |
+| Who asked | Sindri attributes its agents (`agent`) and one-shot answers (`norn:judge`) | the bridge attributes Code tab sessions (`phone:code`) and provider answers (`app:<purpose>`) |
+| Days in `byDay` | `TIME_ZONE` | the phone's Linux's local time |
 
 ### Elsewhere on the desktop
 

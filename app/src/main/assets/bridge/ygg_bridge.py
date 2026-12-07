@@ -19,9 +19,13 @@ lets the app check it reaches the real bridge before it hands over a token.
     python3 ygg_bridge.py github TOKEN keep a GitHub token for cloning private repos
     python3 ygg_bridge.py accounts     list the Claude accounts and who is signed in
     python3 ygg_bridge.py login [ID]   sign in to Claude for an account (default: the first)
+    python3 ygg_bridge.py ingest       read Claude's transcripts into the traces now (its hooks run it)
+    python3 ygg_bridge.py statusline   Claude's status line; keeps the plan's shares (its settings run it)
 
 Standard library only. Kept in ~/.ygg-bridge: the key, the GitHub token, the
-sessions it started, and shallow checkouts of the repos you start sessions for.
+sessions it started, shallow checkouts of the repos you start sessions for, and
+hlidskjalf.db: the traces of every Claude Code session on the phone (as the
+desktop's Hliðskjálf).
 """
 
 import hashlib
@@ -836,8 +840,9 @@ def local_name(repo: str) -> str:
 
 def claude_args(args: list) -> list:
     """An interactive Claude's arguments, with --remote-control first when on:
-    its name is optional, so after the others it could take one as its name."""
-    return (["--remote-control"] if REMOTE_CONTROL else []) + list(args)
+    its name is optional, so after the others it could take one as its name.
+    Last, the settings that keep its traces (statusline_args)."""
+    return (["--remote-control"] if REMOTE_CONTROL else []) + list(args) + statusline_args()
 
 
 def open_claude(aid: str, cwd: Path, name: str, args: list):
@@ -1379,6 +1384,9 @@ def complete(body: dict) -> dict:
         raise Refused(502, "claude failed: " + last_lines(out.stderr + out.stdout))
     if result.get("is_error"):
         raise Refused(502, "claude: " + str(result.get("result", "error"))[:300])
+    # Its trace says who asked, as Sindri's one-shot answers say `norn:judge` on the desktop.
+    attribute_safely(string(result.get("session_id")), "app", string(body.get("purpose")) or "complete",
+                     string(body.get("session")))
     return {"text": result.get("result", ""), **usage_of(result)}
 
 
@@ -1404,6 +1412,657 @@ def usage_of(result: dict) -> dict:
     if isinstance(models, dict) and models:
         out["model"] = str(next(iter(models)))
     return out
+
+
+# Hliðskjálf -----------------------------------------------------------------
+#
+# The desktop's Hliðskjálf (yggdrasil/hlidskjalf), here for the Claude Code on
+# this phone: every transcript under each account's projects folder is read
+# into hlidskjalf.db, with the desktop's tables (sessions, prompts, each API
+# call's tokens, each tool call, the plan's shares, who asked for a session,
+# how far each file was read) and its routes. Each file is read from the byte
+# the last run stopped at; a line still being written waits for the next run.
+# A transcript Claude Code cleans up after 30 days stays here. Prompts, tool
+# inputs and errors never leave the phone; the database is mode 600.
+
+try:
+    import sqlite3
+except ImportError:  # A Python built without it: no traces, the rest works.
+    sqlite3 = None
+
+TRACES = os.environ.get("YGG_BRIDGE_TRACES", "1") != "0"
+TRACE_EVERY = int(os.environ.get("YGG_BRIDGE_TRACE_EVERY", "60"))
+
+# Clips: how much of a prompt, a tool's input and a tool's error is kept (in bytes, as the desktop).
+PROMPT_KEEP = 20000
+INPUT_KEEP = 20000
+ERROR_KEEP = 2000
+
+TRACE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS sessions (
+	id TEXT PRIMARY KEY,
+	project TEXT NOT NULL DEFAULT '',
+	cwd TEXT NOT NULL DEFAULT '',
+	branch TEXT NOT NULL DEFAULT '',
+	version TEXT NOT NULL DEFAULT '',
+	entrypoint TEXT NOT NULL DEFAULT '',
+	title TEXT NOT NULL DEFAULT '',
+	first_at INTEGER NOT NULL DEFAULT 0,
+	last_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS prompts (
+	id TEXT PRIMARY KEY,
+	session TEXT NOT NULL,
+	at INTEGER NOT NULL,
+	text TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS prompts_by_at ON prompts (at);
+CREATE TABLE IF NOT EXISTS calls (
+	message_id TEXT PRIMARY KEY,
+	request_id TEXT NOT NULL DEFAULT '',
+	session TEXT NOT NULL,
+	prompt TEXT NOT NULL DEFAULT '',
+	agent TEXT NOT NULL DEFAULT '',
+	at INTEGER NOT NULL,
+	model TEXT NOT NULL DEFAULT '',
+	input INTEGER NOT NULL DEFAULT 0,
+	output INTEGER NOT NULL DEFAULT 0,
+	cache_read INTEGER NOT NULL DEFAULT 0,
+	cache_write_5m INTEGER NOT NULL DEFAULT 0,
+	cache_write_1h INTEGER NOT NULL DEFAULT 0,
+	thinking INTEGER NOT NULL DEFAULT 0,
+	web_searches INTEGER NOT NULL DEFAULT 0,
+	web_fetches INTEGER NOT NULL DEFAULT 0,
+	service_tier TEXT NOT NULL DEFAULT '',
+	speed TEXT NOT NULL DEFAULT '',
+	stop_reason TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS calls_by_at ON calls (at);
+CREATE INDEX IF NOT EXISTS calls_by_prompt ON calls (prompt);
+CREATE TABLE IF NOT EXISTS tools (
+	id TEXT PRIMARY KEY,
+	session TEXT NOT NULL,
+	prompt TEXT NOT NULL DEFAULT '',
+	message_id TEXT NOT NULL DEFAULT '',
+	agent TEXT NOT NULL DEFAULT '',
+	name TEXT NOT NULL,
+	input TEXT NOT NULL DEFAULT '',
+	started_at INTEGER NOT NULL,
+	ended_at INTEGER,
+	duration_ms INTEGER,
+	error INTEGER NOT NULL DEFAULT 0,
+	result_bytes INTEGER NOT NULL DEFAULT 0,
+	error_text TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS tools_by_at ON tools (started_at);
+CREATE INDEX IF NOT EXISTS tools_by_prompt ON tools (prompt);
+CREATE TABLE IF NOT EXISTS plan (
+	id INTEGER PRIMARY KEY,
+	at INTEGER NOT NULL,
+	session TEXT NOT NULL DEFAULT '',
+	model TEXT NOT NULL DEFAULT '',
+	five_hour REAL,
+	five_hour_resets INTEGER,
+	seven_day REAL,
+	seven_day_resets INTEGER,
+	spend REAL,
+	spend_resets INTEGER,
+	spend_used_usd REAL,
+	spend_limit_usd REAL,
+	spend_period TEXT
+);
+CREATE TABLE IF NOT EXISTS attributions (
+	session TEXT PRIMARY KEY,
+	at INTEGER NOT NULL,
+	caller TEXT NOT NULL DEFAULT '',
+	feature TEXT NOT NULL DEFAULT '',
+	agent TEXT NOT NULL DEFAULT '',
+	goal_id INTEGER
+);
+CREATE TABLE IF NOT EXISTS files (
+	path TEXT PRIMARY KEY,
+	"offset" INTEGER NOT NULL,
+	prompt TEXT NOT NULL DEFAULT ''
+);
+"""
+
+_traces_ready = False
+_ingesting = threading.Lock()
+
+
+def traces_db():
+    """hlidskjalf.db, opened for one use; None without sqlite3."""
+    global _traces_ready
+    if sqlite3 is None:
+        return None
+    path = home() / "hlidskjalf.db"
+    db = sqlite3.connect(str(path), timeout=5, isolation_level=None)
+    db.execute("PRAGMA journal_mode=WAL")
+    if not _traces_ready:
+        db.executescript(TRACE_SCHEMA)
+        os.chmod(path, 0o600)  # Prompts and tool inputs are yours alone.
+        _traces_ready = True
+    return db
+
+
+def need_traces():
+    db = traces_db()
+    if db is None:
+        raise Refused(503, "this Python has no sqlite3: traces can't be kept")
+    return db
+
+
+def now_ms() -> int:
+    return int(time.time() * 1000)
+
+
+def millis(ts) -> int:
+    """An RFC 3339 time in milliseconds; 0 when it isn't one."""
+    import datetime
+    if not isinstance(ts, str) or not ts:
+        return 0
+    m = re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)", ts)
+    if not m:
+        return 0
+    zone = "+00:00" if m.group(3) == "Z" else m.group(3)
+    try:
+        t = datetime.datetime.fromisoformat(m.group(1) + zone)
+    except ValueError:
+        return 0
+    return int(t.timestamp()) * 1000 + int((m.group(2) or "0")[:3].ljust(3, "0"))
+
+
+def clip(text: str, keep: int) -> str:
+    data = text.encode()
+    return text if len(data) <= keep else data[:keep].decode(errors="ignore")
+
+
+def raw_json(value) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def text_of(content) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
+    return ""
+
+
+def num(value) -> int:
+    return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
+
+
+def string(value) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def projects_dirs() -> list:
+    """Every account's transcripts folder: claude's own and each added account's."""
+    own = os.environ.get("CLAUDE_CONFIG_DIR")
+    dirs = [Path(own) / "projects" if own else Path.home() / ".claude" / "projects"]
+    for a in accounts():
+        if a["id"] != "default":
+            dirs.append(home() / "accounts" / a["id"] / "projects")
+    return dirs
+
+
+def transcripts(d: Path) -> list:
+    """Every transcript under [d]: the sessions first, then their subagents, so
+    a subagent's tool results find their calls."""
+    main = sorted(str(p) for p in d.glob("*/*.jsonl"))
+    subagents = sorted(str(p) for p in d.glob("*/*/subagents/*.jsonl"))
+    return main + subagents
+
+
+def ingest() -> int:
+    """Reads what is new in every transcript; how many lines it read. Runs never overlap here."""
+    db = traces_db()
+    if db is None:
+        return 0
+    total = 0
+    with _ingesting:
+        try:
+            attribute_local(db)
+            for d in projects_dirs():
+                for path in transcripts(d):
+                    try:
+                        total += ingest_file(db, path)
+                    except (OSError, sqlite3.Error):
+                        continue
+        finally:
+            db.close()
+    return total
+
+
+def ingest_file(db, path: str) -> int:
+    """Reads what is new in one transcript, in one transaction."""
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        row = db.execute('SELECT "offset", prompt FROM files WHERE path = ?', (path,)).fetchone()
+        offset, prompt = row if row else (0, "")
+        size = os.path.getsize(path)
+        if size < offset:  # Rewritten: read it again.
+            offset, prompt = 0, ""
+        if size == offset:
+            db.execute("ROLLBACK")
+            return 0
+        p = Path(path)
+        agent = ""
+        if p.parent.name == "subagents" and p.name.startswith("agent-"):
+            agent = p.name[len("agent-"):-len(".jsonl")]
+        project = "" if agent else p.parent.name
+        n = 0
+        with open(path, "rb") as f:
+            f.seek(offset)
+            for line in iter(f.readline, b""):
+                if not line.endswith(b"\n"):
+                    break  # Still being written.
+                offset += len(line)
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(e, dict):
+                    continue
+                n += 1
+                prompt = apply_entry(db, e, prompt, agent, project)
+        db.execute('INSERT INTO files (path, "offset", prompt) VALUES (?,?,?) '
+                   'ON CONFLICT(path) DO UPDATE SET "offset" = excluded."offset", prompt = excluded.prompt',
+                   (path, offset, prompt))
+        db.execute("COMMIT")
+        return n
+    except BaseException:
+        db.execute("ROLLBACK")
+        raise
+
+
+def apply_entry(db, e: dict, prompt: str, agent: str, project: str) -> str:
+    """One transcript line into the tables, as the desktop's apply; gives the prompt it belongs to."""
+    kind, sid = string(e.get("type")), string(e.get("sessionId"))
+    at = millis(e.get("timestamp"))
+    if kind in ("ai-title", "custom-title"):
+        title = string(e.get("aiTitle")) or string(e.get("title"))
+        if sid and title:
+            db.execute("INSERT INTO sessions (id, title) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET title = excluded.title", (sid, title))
+        return prompt
+    if kind not in ("user", "assistant") or not sid:
+        return prompt
+    db.execute("""INSERT INTO sessions (id, project, cwd, branch, version, entrypoint, first_at, last_at) VALUES (?,?,?,?,?,?,?,?)
+		ON CONFLICT(id) DO UPDATE SET
+			project = CASE WHEN project = '' THEN excluded.project ELSE project END,
+			cwd = CASE WHEN cwd = '' THEN excluded.cwd ELSE cwd END,
+			branch = CASE WHEN excluded.branch != '' THEN excluded.branch ELSE branch END,
+			version = CASE WHEN excluded.version != '' THEN excluded.version ELSE version END,
+			entrypoint = CASE WHEN entrypoint = '' THEN excluded.entrypoint ELSE entrypoint END,
+			first_at = CASE WHEN first_at = 0 OR (excluded.first_at > 0 AND excluded.first_at < first_at) THEN excluded.first_at ELSE first_at END,
+			last_at = max(last_at, excluded.last_at)""",
+               (sid, project, string(e.get("cwd")), string(e.get("gitBranch")), string(e.get("version")),
+                string(e.get("entrypoint")), at, at))
+    m = e.get("message") if isinstance(e.get("message"), dict) else {}
+    content = m.get("content")
+    blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+    if kind == "user":
+        if string(e.get("promptId")):
+            prompt = e["promptId"]
+        results = 0
+        for b in blocks:
+            if b.get("type") != "tool_result":
+                continue
+            results += 1
+            c = b.get("content")
+            text = c if isinstance(c, str) else ("" if c is None else raw_json(c))
+            failed = 1 if b.get("is_error") is True else 0
+            db.execute("UPDATE tools SET ended_at = ?, duration_ms = max(0, ? - started_at), error = ?, result_bytes = ?, error_text = ? WHERE id = ?",
+                       (at, at, failed, len(text.encode()), clip(text, ERROR_KEEP) if failed else "", string(b.get("tool_use_id"))))
+        if results == 0 and e.get("isMeta") is not True and not agent:
+            db.execute("INSERT OR IGNORE INTO prompts (id, session, at, text) VALUES (?,?,?,?)",
+                       (prompt or string(e.get("uuid")), sid, at, clip(text_of(content), PROMPT_KEEP)))
+        return prompt
+    # One API call shows up once per content block, all with the same id; the
+    # last holds the final output count. <synthetic> is a message Claude Code
+    # makes itself (an error, an interruption): no API call.
+    mid, u = string(m.get("id")), m.get("usage")
+    if mid and isinstance(u, dict) and m.get("model") != "<synthetic>":
+        write5m, write1h = num(u.get("cache_creation_input_tokens")), 0
+        if isinstance(u.get("cache_creation"), dict):
+            write5m = num(u["cache_creation"].get("ephemeral_5m_input_tokens"))
+            write1h = num(u["cache_creation"].get("ephemeral_1h_input_tokens"))
+        details = u.get("output_tokens_details") if isinstance(u.get("output_tokens_details"), dict) else {}
+        server = u.get("server_tool_use") if isinstance(u.get("server_tool_use"), dict) else {}
+        db.execute("""INSERT INTO calls (message_id, request_id, session, prompt, agent, at, model, input, output, cache_read,
+				cache_write_5m, cache_write_1h, thinking, web_searches, web_fetches, service_tier, speed, stop_reason)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+			ON CONFLICT(message_id) DO UPDATE SET output = excluded.output, thinking = excluded.thinking,
+				stop_reason = CASE WHEN excluded.stop_reason != '' THEN excluded.stop_reason ELSE stop_reason END""",
+                   (mid, string(e.get("requestId")), sid, prompt, agent, at, string(m.get("model")), num(u.get("input_tokens")),
+                    num(u.get("output_tokens")), num(u.get("cache_read_input_tokens")), write5m, write1h,
+                    num(details.get("thinking_tokens")), num(server.get("web_search_requests")),
+                    num(server.get("web_fetch_requests")), string(u.get("service_tier")), string(u.get("speed")),
+                    string(m.get("stop_reason"))))
+    for b in blocks:
+        if b.get("type") != "tool_use" or not string(b.get("id")):
+            continue
+        db.execute("INSERT OR IGNORE INTO tools (id, session, prompt, message_id, agent, name, input, started_at) VALUES (?,?,?,?,?,?,?,?)",
+                   (b["id"], sid, prompt, mid, agent, string(b.get("name")), clip(raw_json(b.get("input")), INPUT_KEEP), at))
+    return prompt
+
+
+def attribute(db, session: str, caller: str = "", feature: str = "", agent: str = "", goal=None) -> None:
+    """Who asked for a session; a later one replaces it."""
+    db.execute("""INSERT INTO attributions (session, at, caller, feature, agent, goal_id) VALUES (?,?,?,?,?,?)
+		ON CONFLICT(session) DO UPDATE SET at = excluded.at, caller = excluded.caller, feature = excluded.feature,
+			agent = excluded.agent, goal_id = COALESCE(excluded.goal_id, goal_id)""",
+               (session, now_ms(), caller, feature, agent, goal or None))
+
+
+def attribute_local(db) -> None:
+    """The Code tab's sessions are the phone's, as Sindri's agents are the
+    desktop's: `phone:code`, with the session's name as the agent."""
+    for s in local_sessions():
+        sid = s.get("sessionId", "")
+        if SESSION_ID.match(sid) and not db.execute("SELECT 1 FROM attributions WHERE session = ?", (sid,)).fetchone():
+            attribute(db, sid, "phone", "code", s.get("name", ""))
+
+
+def attribute_safely(session: str, caller: str, feature: str, agent: str = "") -> None:
+    """Never in the way of what was asked: an answer is given even when its trace can't be."""
+    if not TRACES or not SESSION_ID.match(session or ""):
+        return
+    try:
+        db = traces_db()
+        if db:
+            try:
+                attribute(db, session, caller, feature, agent)
+            finally:
+                db.close()
+    except Exception:
+        pass
+
+
+def statusline_args() -> list:
+    """What a Claude the bridge starts is given so its traces keep up: the
+    status line hands the plan's shares here (`statusline`), and its Stop,
+    SubagentStop and SessionEnd hooks read the transcripts at once (`ingest`),
+    as the desktop's `ygg statusline` and `ygg ingest`."""
+    if not TRACES:
+        return []
+    me = [sys.executable or "python3", str(Path(__file__).resolve())]
+    hook = [{"hooks": [{"type": "command", "command": shlex.join(me + ["ingest"]), "timeout": 5}]}]
+    settings = {"statusLine": {"type": "command", "command": shlex.join(me + ["statusline"])},
+                "hooks": {"Stop": hook, "SubagentStop": hook, "SessionEnd": hook}}
+    return ["--settings", json.dumps(settings)]
+
+
+def record_plan(status: dict) -> bool:
+    """Stores the plan's shares Claude Code gave its status line when they differ from the last stored."""
+    limits = status.get("rate_limits")
+    if not isinstance(limits, dict):
+        return False
+
+    def window(name):
+        w = limits.get(name)
+        if not isinstance(w, dict) or not isinstance(w.get("used_percentage"), (int, float)):
+            return None, None
+        resets = w.get("resets_at")
+        return float(w["used_percentage"]), (int(resets) if isinstance(resets, (int, float)) else None)
+
+    def opt(name, key, kind):
+        w = limits.get(name)
+        v = w.get(key) if isinstance(w, dict) else None
+        return kind(v) if isinstance(v, (int, float, str)) and not isinstance(v, bool) and (kind is str) == isinstance(v, str) else None
+
+    fh, fhr = window("five_hour")
+    sd, sdr = window("seven_day")
+    sp, spr = window("spend_limit")
+    used, limit, period = opt("spend_limit", "used_usd", float), opt("spend_limit", "limit_usd", float), opt("spend_limit", "period", str)
+    if fh is None and sd is None and sp is None:
+        return False
+    model = status.get("model") if isinstance(status.get("model"), dict) else {}
+    db = need_traces()
+    try:
+        same = db.execute("""SELECT COUNT(*) FROM (SELECT * FROM plan ORDER BY id DESC LIMIT 1) WHERE
+			five_hour IS ? AND five_hour_resets IS ? AND seven_day IS ? AND seven_day_resets IS ? AND spend IS ? AND spend_resets IS ?
+			AND spend_used_usd IS ? AND spend_limit_usd IS ? AND spend_period IS ?""",
+                          (fh, fhr, sd, sdr, sp, spr, used, limit, period)).fetchone()[0]
+        if same:
+            return False
+        db.execute("""INSERT INTO plan (at, session, model, five_hour, five_hour_resets, seven_day, seven_day_resets, spend, spend_resets,
+			spend_used_usd, spend_limit_usd, spend_period) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   (now_ms(), string(status.get("session_id")), string(model.get("id")), fh, fhr, sd, sdr, sp, spr, used, limit, period))
+        return True
+    finally:
+        db.close()
+
+
+def plan(db) -> dict:
+    """The last shares stored, without the windows that have reset since."""
+    row = db.execute("""SELECT at, model, five_hour, five_hour_resets, seven_day, seven_day_resets, spend, spend_resets,
+		spend_used_usd, spend_limit_usd, spend_period FROM plan ORDER BY id DESC LIMIT 1""").fetchone()
+    p = {"known": False}
+    if not row:
+        return p
+    at, model, fh, fhr, sd, sdr, sp, spr, used, limit, period = row
+    if at:
+        p["at"] = at
+    if model:
+        p["model"] = model
+    now = int(time.time())
+
+    def window(share, resets):
+        if share is None or (resets is not None and resets <= now):
+            return None
+        w = {"usedPercent": share}
+        if resets:
+            w["resetsAt"] = resets
+        return w
+
+    for name, w in (("fiveHour", window(fh, fhr)), ("sevenDay", window(sd, sdr)), ("spend", window(sp, spr))):
+        if w:
+            p[name] = w
+    if "spend" in p:
+        for k, v in (("usedUsd", used), ("limitUsd", limit), ("period", period)):
+            if v:
+                p["spend"][k] = v
+    p["known"] = any(k in p for k in ("fiveHour", "sevenDay", "spend"))
+    return p
+
+
+def statusline(stdin: str) -> str:
+    """Claude Code's status line: the model, the context used and the plan's
+    shares, which it also stores. Never fails: a status line that errors shows nothing."""
+    try:
+        status = json.loads(stdin)
+    except ValueError:
+        return ""
+    if not isinstance(status, dict):
+        return ""
+    try:
+        record_plan(status)
+    except Exception:
+        pass
+    parts = []
+    model = status.get("model") if isinstance(status.get("model"), dict) else {}
+    if string(model.get("display_name")):
+        parts.append(model["display_name"])
+    ctx = status.get("context_window") if isinstance(status.get("context_window"), dict) else {}
+    if isinstance(ctx.get("used_percentage"), (int, float)):
+        parts.append(f"ctx {ctx['used_percentage']:.0f}%")
+    limits = status.get("rate_limits") if isinstance(status.get("rate_limits"), dict) else {}
+    for short, name in (("5h", "five_hour"), ("7d", "seven_day"), ("spend", "spend_limit")):
+        w = limits.get(name)
+        if isinstance(w, dict) and isinstance(w.get("used_percentage"), (int, float)):
+            parts.append(f"{short} {w['used_percentage']:.0f}%")
+    return " · ".join(parts)
+
+
+def since(query: dict, days: float) -> int:
+    """`since`: a date (your day), an RFC 3339 time or milliseconds; [days] back when not given."""
+    v = (query.get("since") or [""])[0]
+    if not v:
+        return now_ms() - int(days * 86400_000)
+    if millis(v):
+        return millis(v)
+    if re.fullmatch(r"\d{4}-\d\d-\d\d", v):
+        try:
+            return int(time.mktime(time.strptime(v, "%Y-%m-%d")) * 1000)
+        except (ValueError, OverflowError):
+            pass
+    if re.fullmatch(r"\d+", v):
+        return int(v)
+    raise Refused(400, "`since` is a date (2026-11-01), an RFC 3339 time or milliseconds")
+
+
+CALLS_JOINED = "calls c LEFT JOIN sessions s ON s.id = c.session LEFT JOIN attributions a ON a.session = c.session"
+CALLER = "CASE WHEN a.caller IS NULL OR a.caller = '' THEN 'you' WHEN a.feature != '' THEN a.caller || ':' || a.feature ELSE a.caller END"
+
+
+def usage_report(db, start: int) -> dict:
+    """Totals of the calls from [start] (ms) on, by day, model, project, caller and goal, with the plan."""
+    def group(key, order):
+        rows = db.execute(f"""SELECT {key} AS k, COUNT(*), SUM(c.input), SUM(c.output), SUM(c.cache_read),
+			SUM(c.cache_write_5m + c.cache_write_1h), SUM(c.thinking) FROM {CALLS_JOINED} WHERE c.at >= ? GROUP BY k ORDER BY {order}""", (start,))
+        return [{"key": k or "", "calls": n, "input": i or 0, "output": o or 0, "cacheRead": r or 0, "cacheWrite": w or 0, "thinking": t or 0}
+                for k, n, i, o, r, w, t in rows]
+
+    offset = time.localtime().tm_gmtoff
+    report = {"since": start,
+              "byDay": group(f"strftime('%Y-%m-%d', (c.at / 1000) + {int(offset)}, 'unixepoch')", "k DESC"),
+              "byModel": group("c.model", "SUM(c.output) DESC"),
+              "byProject": group("COALESCE(NULLIF(s.cwd, ''), s.project, '')", "SUM(c.output) DESC"),
+              "byCaller": group(CALLER, "SUM(c.output) DESC"),
+              "byGoal": group("CASE WHEN a.goal_id IS NULL THEN '' ELSE CAST(a.goal_id AS TEXT) END", "k DESC")}
+    total = {"key": "total", "calls": 0, "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "thinking": 0}
+    for d in report["byDay"]:
+        for k in total:
+            if k != "key":
+                total[k] += d[k]
+    report["total"] = total
+    report["plan"] = plan(db)
+    return report
+
+
+def tool_totals(db, start: int) -> list:
+    rows = db.execute("""SELECT name, COUNT(*), SUM(error), CAST(COALESCE(AVG(duration_ms), 0) AS INTEGER), COALESCE(MAX(duration_ms), 0), SUM(result_bytes)
+		FROM tools WHERE started_at >= ? GROUP BY name ORDER BY COUNT(*) DESC, name""", (start,))
+    return [{"name": n, "calls": c, "errors": e or 0, "avgMs": a or 0, "maxMs": m or 0, "resultBytes": b or 0} for n, c, e, a, m, b in rows]
+
+
+TRACE_SELECT = f"""SELECT p.id, p.session, COALESCE(s.title, ''), COALESCE(NULLIF(s.cwd, ''), s.project, ''), p.at, p.text,
+	{CALLER},
+	(SELECT COUNT(*) FROM calls WHERE prompt = p.id),
+	(SELECT COUNT(*) FROM tools WHERE prompt = p.id),
+	(SELECT COALESCE(SUM(error), 0) FROM tools WHERE prompt = p.id),
+	(SELECT COUNT(DISTINCT agent) FROM calls WHERE prompt = p.id AND agent != ''),
+	(SELECT COALESCE(SUM(input), 0) FROM calls WHERE prompt = p.id),
+	(SELECT COALESCE(SUM(output), 0) FROM calls WHERE prompt = p.id),
+	(SELECT COALESCE(SUM(cache_read), 0) FROM calls WHERE prompt = p.id),
+	(SELECT COALESCE(SUM(cache_write_5m + cache_write_1h), 0) FROM calls WHERE prompt = p.id),
+	max(p.at, COALESCE((SELECT MAX(at) FROM calls WHERE prompt = p.id), 0), COALESCE((SELECT MAX(ended_at) FROM tools WHERE prompt = p.id), 0))
+	FROM prompts p LEFT JOIN sessions s ON s.id = p.session LEFT JOIN attributions a ON a.session = p.session"""
+
+
+def trace_of(row) -> dict:
+    keys = ("prompt", "session", "title", "project", "at", "text", "caller", "calls", "tools", "toolErrors",
+            "subagents", "input", "output", "cacheRead", "cacheWrite", "endAt")
+    t = dict(zip(keys, row))
+    for k in ("title", "project"):
+        if not t[k]:
+            del t[k]
+    return t
+
+
+def traces(db, start: int, limit: int, text_keep: int = 200) -> list:
+    """The prompts from [start] (ms) on, the latest first, their texts clipped."""
+    out = []
+    for row in db.execute(TRACE_SELECT + " WHERE p.at >= ? ORDER BY p.at DESC LIMIT ?", (start, limit)):
+        t = trace_of(row)
+        t["text"] = clip(t["text"].strip(), text_keep)
+        out.append(t)
+    return out
+
+
+def trace(db, prompt_id: str):
+    """One prompt with every span: each API call, and each tool call under the call that asked for it; None if there's no such prompt."""
+    row = db.execute(TRACE_SELECT + " WHERE p.id = ?", (prompt_id,)).fetchone()
+    if not row:
+        return None
+    t = trace_of(row)
+    spans = []
+    for mid, agent, at, model, i, o, r, w, th, stop in db.execute(
+            """SELECT message_id, agent, at, model, input, output, cache_read, cache_write_5m + cache_write_1h, thinking, stop_reason
+            FROM calls WHERE prompt = ?""", (prompt_id,)):
+        spans.append({"kind": "call", "id": mid, "parent": prompt_id, "agent": agent, "at": at, "model": model, "input": i,
+                      "output": o, "cacheRead": r, "cacheWrite": w, "thinking": th, "stopReason": stop})
+    for tid, mid, agent, at, end, ms, name, inp, failed, err in db.execute(
+            """SELECT id, message_id, agent, started_at, COALESCE(ended_at, 0), COALESCE(duration_ms, 0), name, input, error, error_text
+            FROM tools WHERE prompt = ?""", (prompt_id,)):
+        spans.append({"kind": "tool", "id": tid, "parent": mid, "agent": agent, "at": at, "endAt": end, "durationMs": ms,
+                      "name": name, "toolInput": inp, "error": failed == 1, "errorText": err})
+    spans.sort(key=lambda s: (s["at"], 0 if s["kind"] == "call" else 1))
+    keep = ("kind", "id", "parent", "at")
+    spans = [{k: v for k, v in s.items() if k in keep or v} for s in spans]
+    if spans:
+        t["spans"] = spans
+    return t
+
+
+def traces_route(method: str, path: str, query: dict, body) -> tuple:
+    """Hliðskjálf's routes, as the desktop's (api/hlidskjalf.yaml); None when [path] isn't one."""
+    m = re.fullmatch(r"/v1/traces/([^/]+)", path)
+    if method == "GET" and path in ("/v1/usage", "/v1/tools", "/v1/traces", "/v1/plan") or method == "GET" and m:
+        db = need_traces()
+        try:
+            if path == "/v1/usage":
+                return 200, usage_report(db, since(query, 7))
+            if path == "/v1/tools":
+                start = since(query, 7)
+                return 200, {"since": start, "tools": tool_totals(db, start)}
+            if path == "/v1/plan":
+                return 200, plan(db)
+            if path == "/v1/traces":
+                start = since(query, 1)
+                limit = (query.get("limit") or ["50"])[0]
+                if not re.fullmatch(r"\d{1,3}", limit) or not 1 <= int(limit) <= 500:
+                    raise Refused(400, "`limit` is 1 to 500")
+                return 200, {"since": start, "traces": traces(db, start, int(limit))}
+            from urllib.parse import unquote
+            t = trace(db, unquote(m.group(1)))
+            if t is None:
+                raise Refused(404, "no such prompt")
+            return 200, t
+        finally:
+            db.close()
+    if method == "POST" and path == "/v1/plan":
+        return 200, {"stored": record_plan(body())}
+    if method == "POST" and path == "/v1/ingest":
+        need_traces().close()
+        threading.Thread(target=ingest, daemon=True).start()
+        return 202, {"started": True}
+    if method == "POST" and path == "/v1/attribute":
+        b = body()
+        session = string(b.get("session"))
+        if not session:
+            raise Refused(400, "`session` is the Claude Code session id")
+        goal = b.get("goalId")
+        db = need_traces()
+        try:
+            attribute(db, session, string(b.get("caller")) or "app", string(b.get("feature")), string(b.get("agent")),
+                      goal if isinstance(goal, int) and not isinstance(goal, bool) else None)
+        finally:
+            db.close()
+        return 200, {"ok": True}
+    return None
+
+
+def keep_ingesting() -> None:
+    """Reads the transcripts every TRACE_EVERY seconds while the bridge runs; the hooks also ask."""
+    while True:
+        try:
+            ingest()
+        except Exception as e:
+            print(f"traces: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+        time.sleep(max(5, TRACE_EVERY))
 
 
 # HTTP -----------------------------------------------------------------------
@@ -1528,6 +2187,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.answer(200, {"ok": True, "github": bool(secret("github"))})
             if method == "POST" and path == "/v1/complete":
                 return self.answer(200, complete(self.body()))
+            if path.startswith(("/v1/usage", "/v1/tools", "/v1/traces", "/v1/plan", "/v1/ingest", "/v1/attribute")):
+                from urllib.parse import parse_qs, urlparse
+                answered = traces_route(method, path, parse_qs(urlparse(self.path).query), self.body)
+                if answered:
+                    return self.answer(*answered)
             return self.answer(404, {"error": "no such thing"})
         except Refused as e:
             return self.answer(e.status, {"error": str(e)})
@@ -1578,6 +2242,8 @@ def fresh(stamp: str, nonce: str) -> bool:
 def serve() -> None:
     key()
     server = ThreadingHTTPServer((HOST, PORT), Handler)
+    if TRACES and sqlite3 is not None:
+        threading.Thread(target=keep_ingesting, daemon=True).start()
     print(f"Ygg's Claude bridge on {HOST}:{PORT} (claude: {claude_version() or 'not installed'})", flush=True)
     server.serve_forever()
 
@@ -1588,6 +2254,17 @@ def main(argv: list) -> int:
         serve()
     elif command == "key":
         print(key())
+    elif command == "statusline":
+        # Claude Code's status line (statusline_args): never fails.
+        line = statusline(sys.stdin.read(1 << 20))
+        if line:
+            print(line)
+    elif command == "ingest":
+        # Claude Code's hooks: read the transcripts now. Never fails, so Claude is never held up.
+        try:
+            ingest()
+        except Exception:
+            pass
     elif command == "accounts":
         for a in accounts():
             i = account_info(a)

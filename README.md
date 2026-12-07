@@ -769,6 +769,10 @@ ups also work on the desktop's cloud sessions while the desktop is away.
 - **Elsewhere:** UserLAnd and Termux work too, with an install command to
   paste.
 - **Also:** it makes the Claude provider work.
+- **Traces:** it keeps what the desktop's Hliðskjálf keeps for every
+  Claude Code session on the phone: your prompts, each API call's tokens,
+  each tool call with its input, time and errors, and the plan's limits,
+  in its own database on the phone.
 
 Details and the contract are in [docs/claude-bridge.md](docs/claude-bridge.md).
 

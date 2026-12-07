@@ -28,7 +28,7 @@ directly. Parts keep their desktop names and jobs.
 | `update/` | self-update from GitHub releases |
 | `parts/` | Health and Performance screens |
 | `core/` | database, Perf, process/disk/phone readers, loops |
-| `llm/`, `model/` | Gemma via LiteRT-LM, the Claude provider and bridge client |
+| `llm/`, `model/` | Gemma via LiteRT-LM, the Claude provider and bridge client. The bridge itself (`assets/bridge/ygg_bridge.py`) also keeps the desktop's Hliðskjálf traces of every Claude Code session on the phone ([docs/claude-bridge.md](docs/claude-bridge.md#traces-hliðskjálf)) |
 | `linux/` | Ygg's own Linux: Ubuntu under proot, its service, shell, sign-in |
 | `ui/` | the HUD look: components, theme, Markdown |
 
