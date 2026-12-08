@@ -42,7 +42,7 @@ if cloud and a[0] == "-p":
     print(json.dumps({"ok": ok, "session_id": sid, "url": "https://claude.ai/code/" + sid} if ok else {"ok": False, "session_id": sid, "error": "not found"}))
     sys.exit(0)
 if a[0] == "-p":
-    print(json.dumps({"type": "result", "is_error": False, "result": "echo: " + a[-1][-40:], "argv": a,
+    print(json.dumps({"type": "result", "is_error": False, "result": "echo: " + a[-1][-40:], "argv": a, "session_id": "sess-complete-1",
                       "total_cost_usd": 0.0123,
                       "usage": {"input_tokens": 12, "output_tokens": 34, "cache_read_input_tokens": 1000, "cache_creation_input_tokens": 200, "service_tier": "standard"},
                       "modelUsage": {"claude-test-model": {"inputTokens": 12}}}))
@@ -390,10 +390,15 @@ class BridgeTest(unittest.TestCase):
             b.REMOTE_CONTROL = True
             b.open_claude("default", Path(self.tmp), "app-1a2b", ["--resume", "abc"])
             started = [p for m, p in calls if m == "agent.start"][-1]
-            self.assertEqual(["--remote-control", "--resume", "abc"], started["args"])
+            self.assertEqual(["--remote-control", "--resume", "abc"], started["args"][:3])
+            # Last, the settings that keep its traces: the status line and the hooks run the bridge itself.
+            self.assertEqual("--settings", started["args"][3])
+            settings = json.loads(started["args"][4])
+            self.assertTrue(settings["statusLine"]["command"].endswith("ygg_bridge.py statusline"))
+            self.assertTrue(settings["hooks"]["Stop"][0]["hooks"][0]["command"].endswith("ygg_bridge.py ingest"))
             b.REMOTE_CONTROL = False
             b.open_claude("default", Path(self.tmp), "app-1a2c", [])
-            self.assertEqual([], [p for m, p in calls if m == "agent.start"][-1]["args"])
+            self.assertEqual(["--settings"], [p for m, p in calls if m == "agent.start"][-1]["args"][:1])
         finally:
             b.herdr, b.REMOTE_CONTROL = saved, on
 
@@ -584,6 +589,115 @@ class BridgeTest(unittest.TestCase):
     def test_usage_is_left_out_when_claude_does_not_say(self):
         self.assertEqual({}, self.b.usage_of({"result": "hi"}))
         self.assertEqual({"usage": {"output_tokens": 3}}, self.b.usage_of({"usage": {"output_tokens": 3, "input_tokens": "x"}, "total_cost_usd": True, "modelUsage": {}}))
+
+    # Hliðskjálf on the phone ---------------------------------------------------
+
+    def _transcript(self, sid, lines, sub=None, project="-phone-work-app"):
+        d = Path(self.tmp) / "claude-config" / "projects" / project
+        path = d / sid / "subagents" / f"agent-{sub}.jsonl" if sub else d / f"{sid}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a") as f:
+            for line in lines:
+                f.write(line if isinstance(line, str) else json.dumps(line) + "\n")
+        return path
+
+    def test_traces_keep_what_the_desktop_keeps(self):
+        b = self.b
+        sid = "sess-trace-1"
+        base = {"sessionId": sid, "cwd": "/phone/work/app", "gitBranch": "ygg/app-1", "version": "2.9.0", "entrypoint": "cli"}
+        self._transcript(sid, [
+            dict(base, type="user", uuid="u1", promptId="p-1", timestamp="2026-12-07T10:00:00.000Z",
+                 message={"role": "user", "content": "Fix the README " + "x" * 30000}),
+            dict(base, type="assistant", requestId="req-1", timestamp="2026-12-07T10:00:02.500Z",
+                 message={"id": "msg-1", "model": "claude-test", "stop_reason": "tool_use",
+                          "content": [{"type": "tool_use", "id": "tool-1", "name": "Bash", "input": {"command": "ls"}}],
+                          "usage": {"input_tokens": 10, "output_tokens": 20, "cache_read_input_tokens": 300,
+                                    "cache_creation_input_tokens": 40, "cache_creation": {"ephemeral_5m_input_tokens": 30, "ephemeral_1h_input_tokens": 10},
+                                    "output_tokens_details": {"thinking_tokens": 5}, "server_tool_use": {"web_search_requests": 1},
+                                    "service_tier": "standard"}}),
+            dict(base, type="user", timestamp="2026-12-07T10:00:04.500Z",
+                 message={"role": "user", "content": [{"type": "tool_result", "tool_use_id": "tool-1", "is_error": True, "content": "no such file"}]}),
+            dict(base, type="assistant", timestamp="2026-12-07T10:00:05Z",
+                 message={"id": "msg-synthetic", "model": "<synthetic>", "content": [], "usage": {"output_tokens": 1}}),
+            {"type": "ai-title", "sessionId": sid, "aiTitle": "Fix the README"},
+        ])
+        self._transcript(sid, [dict(base, type="user", promptId="p-1", isSidechain=True, timestamp="2026-12-07T10:00:02.600Z",
+                                    message={"role": "user", "content": "Look around"}),
+                               dict(base, type="assistant", timestamp="2026-12-07T10:00:03Z",
+                                    message={"id": "msg-sub", "model": "claude-test", "content": [], "usage": {"input_tokens": 1, "output_tokens": 2}})],
+                         sub="a1")
+        # A line still being written waits for the next run.
+        path = self._transcript(sid, ['{"type": "user", "sessionId": "' + sid + '"'])
+        b.ingest()
+        db = b.traces_db()
+        try:
+            session = db.execute("SELECT project, cwd, branch, version, entrypoint, title, first_at FROM sessions WHERE id = ?", (sid,)).fetchone()
+            self.assertEqual(("-phone-work-app", "/phone/work/app", "ygg/app-1", "2.9.0", "cli", "Fix the README", 1796637600000), session)
+            text = db.execute("SELECT text FROM prompts WHERE id = 'p-1'").fetchone()[0]
+            self.assertEqual(20000, len(text.encode()))  # Clipped as the desktop clips it.
+            call = db.execute("SELECT prompt, input, output, cache_read, cache_write_5m, cache_write_1h, thinking, web_searches, stop_reason FROM calls WHERE message_id = 'msg-1'").fetchone()
+            self.assertEqual(("p-1", 10, 20, 300, 30, 10, 5, 1, "tool_use"), call)
+            self.assertIsNone(db.execute("SELECT 1 FROM calls WHERE message_id = 'msg-synthetic'").fetchone())
+            self.assertEqual(("a1", "p-1"), db.execute("SELECT agent, prompt FROM calls WHERE message_id = 'msg-sub'").fetchone())
+            tool = db.execute("SELECT name, input, duration_ms, error, error_text, result_bytes FROM tools WHERE id = 'tool-1'").fetchone()
+            self.assertEqual(("Bash", '{"command":"ls"}', 2000, 1, "no such file", 12), tool)
+            offset = db.execute('SELECT "offset" FROM files WHERE path = ?', (str(path),)).fetchone()[0]
+            self.assertLess(offset, path.stat().st_size)
+        finally:
+            db.close()
+        # Read again: nothing new, nothing counted twice.
+        self.assertEqual(0, b.ingest())
+        status, t = self.call("GET", "/v1/traces?since=2026-12-01")
+        self.assertEqual(200, status, t)
+        mine = [x for x in t["traces"] if x["prompt"] == "p-1"][0]
+        self.assertEqual((2, 1, 1, 1, "you"), (mine["calls"], mine["tools"], mine["toolErrors"], mine["subagents"], mine["caller"]))
+        self.assertEqual(200, len(mine["text"]))
+        status, one = self.call("GET", "/v1/traces/p-1")
+        self.assertEqual(200, status, one)
+        # By time; the tool under the call that asked for it.
+        self.assertEqual(["call", "tool", "call"], [x["kind"] for x in one["spans"]])
+        self.assertEqual(("msg-1", True, "a1"), (one["spans"][1]["parent"], one["spans"][1]["error"], one["spans"][2]["agent"]))
+        self.assertEqual(404, self.call("GET", "/v1/traces/nope")[0])
+        status, u = self.call("GET", "/v1/usage?since=2026-12-01")
+        self.assertEqual(200, status, u)
+        self.assertGreaterEqual(u["total"]["calls"], 2)
+        self.assertIn("/phone/work/app", [x["key"] for x in u["byProject"]])
+        status, tools = self.call("GET", "/v1/tools?since=2026-12-01")
+        self.assertEqual({"name": "Bash", "calls": 1, "errors": 1, "avgMs": 2000, "maxMs": 2000, "resultBytes": 12},
+                         [x for x in tools["tools"] if x["name"] == "Bash"][0])
+        self.assertEqual(400, self.call("GET", "/v1/traces?limit=0")[0])
+        self.assertEqual(400, self.call("GET", "/v1/usage?since=soon")[0])
+
+    def test_plan_comes_from_the_status_line(self):
+        b = self.b
+        resets = int(time.time()) + 3600
+        status = {"session_id": "s", "model": {"id": "claude-test", "display_name": "Test"}, "context_window": {"used_percentage": 12.4},
+                  "rate_limits": {"five_hour": {"used_percentage": 24, "resets_at": resets},
+                                  "seven_day": {"used_percentage": 41, "resets_at": int(time.time()) - 5}}}
+        self.assertEqual("Test · ctx 12% · 5h 24% · 7d 41%", b.statusline(json.dumps(status)))
+        self.assertEqual("", b.statusline("not json"))
+        # The same shares again are not stored twice.
+        self.assertEqual({"stored": False}, self.call("POST", "/v1/plan", status)[1])
+        p = self.call("GET", "/v1/plan")[1]
+        # The 7-day window has reset since: its share is no longer known.
+        self.assertEqual({"known": True, "model": "claude-test", "fiveHour": {"usedPercent": 24, "resetsAt": resets}},
+                         {k: v for k, v in p.items() if k != "at"})
+        out = subprocess.run([sys.executable, str(Path(b.__file__)), "statusline"], input="{", capture_output=True, text=True, env=os.environ)
+        self.assertEqual((0, ""), (out.returncode, out.stdout))
+
+    def test_attribution_says_who_asked(self):
+        b = self.b
+        self.assertEqual(200, self.call("POST", "/v1/complete", {"purpose": "huginn", "session": "phone-7",
+                                                                 "messages": [{"role": "user", "text": "hi"}]})[0])
+        self.assertEqual(400, self.call("POST", "/v1/attribute", {})[0])
+        self.assertEqual(200, self.call("POST", "/v1/attribute", {"session": "sess-x", "feature": "test", "goalId": 3})[0])
+        db = b.traces_db()
+        try:
+            self.assertEqual(("app", "huginn", "phone-7"), db.execute("SELECT caller, feature, agent FROM attributions WHERE session = 'sess-complete-1'").fetchone())
+            self.assertEqual(("app", "test", 3), db.execute("SELECT caller, feature, goal_id FROM attributions WHERE session = 'sess-x'").fetchone())
+        finally:
+            db.close()
+        self.assertEqual(202, self.call("POST", "/v1/ingest")[0])
 
 
 if __name__ == "__main__":

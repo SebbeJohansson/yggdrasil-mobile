@@ -61,6 +61,9 @@ class ClaudeBridgeProvider(
         val body = JSONObject()
             .put("system", request.system ?: JSONObject.NULL)
             .put("maxOutputTokens", request.maxOutputTokens ?: JSONObject.NULL)
+            // Who asked, for the bridge's traces (its attributions, as Hliðskjálf's on the desktop).
+            .put("purpose", request.purpose)
+            .put("session", request.session ?: JSONObject.NULL)
             .put(
                 "messages",
                 JSONArray(

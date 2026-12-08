@@ -117,7 +117,8 @@ on the port never gets one. Errors are `{ "error": "…" }` with a non-2xx code.
 | `POST /v1/local/{name}/prompt {text}` / `choose {question, key, label}` / `keys {keys}` / `stop` | types a message; picks a dialog's choice while that dialog still shows; presses esc etc.; closes the workspace (the session stays, ended, with its worktree) | `{ok}` |
 | `POST /v1/local/{name}/remove` | an ended session: removes its worktree and its local `ygg/` branch (never the branch on GitHub). 409 while that would lose work: changes not committed, or commits not pushed | `{ok}` |
 | `GET /v1/repos` | repos to offer when starting a session, most recently used first: those of your local and cloud sessions, the phone's checkouts, then (with a GitHub token) every repo it can read, from GitHub's `/user/repos`, kept 10 minutes | `{repos: [{repo, at, source, branch}]}` |
-| `POST /v1/complete {system, maxOutputTokens, messages}` | the messages as one prompt, `claude -p --output-format json` with no tools, in an empty folder | `{text, usage?, costUsd?, model?}` (below) |
+| `POST /v1/complete {system, maxOutputTokens, messages, purpose?, session?}` | the messages as one prompt, `claude -p --output-format json` with no tools, in an empty folder; `purpose` and `session` say who asked, for the traces (below) | `{text, usage?, costUsd?, model?}` (below) |
+| `GET /v1/usage`, `GET /v1/tools`, `GET /v1/traces`, `GET /v1/traces/{prompt}`, `GET /v1/plan`, `POST /v1/plan`, `POST /v1/ingest`, `POST /v1/attribute` | the traces of every Claude Code session on the phone, as the desktop's Hliðskjálf answers them (`api/hlidskjalf.yaml` there; below) | the same bodies as the desktop's |
 
 **What an answer used.** `/v1/complete` also passes on what claude said
 the answer used, when it said it: `usage` with claude's own
@@ -197,6 +198,39 @@ session takes up to six; the first is where Claude starts.
 bridge needs only a shallow checkout, and the Claude GitHub App must be on
 the repo. Anthropic has no API to list cloud sessions, so the bridge lists
 the ones it started. The desktop's appear through Mímir.
+
+## Traces (Hliðskjálf)
+
+The bridge keeps what the desktop's Hliðskjálf keeps, for every Claude Code
+session on the phone (the Code tab's local sessions, the provider's
+`/v1/complete` answers, and anything you run by hand), in
+`~/.ygg-bridge/hlidskjalf.db` (mode 600), with the desktop's tables:
+
+- **sessions:** project, folder, branch, Claude Code's version, how it was started, title, first and last activity
+- **prompts:** what you typed (the first 20 000 bytes)
+- **calls:** each API call's model, tokens (input, output, cache read, cache write 5 min and 1 h, thinking), web searches and fetches, service tier, speed and stop reason
+- **tools:** each tool call's name, input (20 000 bytes), start, end, time taken, whether it failed with the error (2 000 bytes), and the result's size (not the result)
+- **plan:** the plan's 5-hour, 7-day and spend shares, when they changed
+- **attributions:** who asked for a session: `phone:code` (a Code tab session, its name as the agent), `app:<purpose>` (a `/v1/complete` answer, the Ask chat as the agent), or what `POST /v1/attribute` says; a session nobody claims is yours
+- **files:** how far each transcript was read
+
+It reads every account's `projects/` folder (subagents included) every
+minute (`YGG_BRIDGE_TRACE_EVERY`, seconds) from where it stopped, and at once
+when a session's hooks ask. A transcript Claude Code cleans up after 30 days
+stays here; nothing is deleted, as on the desktop. Nothing here leaves the
+phone unless the app asks for it.
+
+Each Claude the bridge starts gets `--settings` with a status line
+(`ygg_bridge.py statusline`: the model, context and plan shares, which it
+stores, as the desktop's `ygg statusline`) and Stop, SubagentStop and
+SessionEnd hooks (`ygg_bridge.py ingest`). Neither ever fails. In those
+sessions this status line replaces your own. `YGG_BRIDGE_TRACES=0` turns all
+of this off. A Python without `sqlite3` keeps no traces and the routes answer
+503; the rest of the bridge works.
+
+Checked against the desktop: the same transcripts ingested by Hliðskjálf's Go
+and by the bridge give the same rows in every table and the same JSON from
+the routes.
 
 `bridge/test_ygg_bridge.py` tests all of this over HTTP with a fake
 `claude` and a local git repo, and runs in CI. `BridgeContractTest` runs the

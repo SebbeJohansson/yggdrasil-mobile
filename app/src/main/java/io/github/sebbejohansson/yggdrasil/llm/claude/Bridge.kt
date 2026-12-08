@@ -9,12 +9,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.time.Instant
+import java.util.zip.GZIPOutputStream
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
@@ -425,11 +427,18 @@ class BridgeClient(
          */
         fun installCommand(context: Context, place: BridgePlace): String {
             val installer = requireNotNull(place.installer) { "${place.label} needs no install command" }
-            fun b64(asset: String) = Base64.encodeToString(context.assets.open(asset).use { it.readBytes() }, Base64.DEFAULT).trim()
+            // Gzipped before base64: the bridge alone is over 100 KB, and as plain
+            // base64 the command passed Linux's 128 KB limit on one argument
+            // (`bash -c`); gzipped it is about a third, and quicker to paste.
+            fun b64(asset: String): String {
+                val packed = ByteArrayOutputStream()
+                GZIPOutputStream(packed).use { gz -> context.assets.open(asset).use { it.copyTo(gz) } }
+                return Base64.encodeToString(packed.toByteArray(), Base64.DEFAULT).trim()
+            }
             return buildString {
                 append("mkdir -p ~/ygg-bridge-setup && cd ~/ygg-bridge-setup && ")
                 for ((asset, name) in listOf("bridge/ygg_bridge.py" to "ygg_bridge.py", "linux/setup.sh" to "setup.sh", "bridge/$installer" to installer)) {
-                    append("base64 -d > $name <<'YGG_EOF'\n").append(b64(asset)).append("\nYGG_EOF\n")
+                    append("base64 -d <<'YGG_EOF' | gunzip > $name\n").append(b64(asset)).append("\nYGG_EOF\n")
                 }
                 append("bash $installer\n")
             }
