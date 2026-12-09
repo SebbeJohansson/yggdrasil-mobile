@@ -222,6 +222,14 @@ Each machine's other parts are asked the same way, each on its own port:
   Yggdrasil release is out (GitHub, asked at most every 30 minutes) give the
   `ygg upgrade` to run there; a machine built from a checkout says "from
   source".
+- **Trace:** the reader's **Trace** button shows the same session as steps
+  (prompt, thinking, each tool call, reply) with the time between them, how
+  long a tool took, failed calls marked, and output tokens; a tap on a step
+  opens its full text and a tool's input and result. It works for a goal's
+  sessions (**Read**, **Read session**) and the Code tab. In the Ask tab,
+  when a machine answers, **Trace · on <machine>** under the chat opens the
+  chat's session there the same way (the phone keeps no transcript of its own
+  answers).
 - **Reading a session:** **Read** (or **Open**, when you can type into it)
   on a Claude Code session of a machine reached directly opens its
   transcript: your prompts, its replies drawn as Markdown, its thinking, and

@@ -67,6 +67,7 @@ fun ChatScreen(vm: ChatViewModel, onSettings: () -> Unit = {}) {
             SetupNotice(s, onSettings)
             Transcript(s, Modifier.weight(1f))
             UsageLine(s)
+            TraceLine(s, vm)
             s.error?.let {
                 Text(
                     it,
@@ -76,6 +77,23 @@ fun ChatScreen(vm: ChatViewModel, onSettings: () -> Unit = {}) {
             }
             Composer(busy = s.busy, onSend = vm::send, onStop = vm::stop)
         }
+    }
+}
+
+/** The open chat's trace on the machine answering it (steps, tools, durations); only there, as the phone keeps no transcript of its own answers. */
+@Composable
+private fun TraceLine(s: ChatUiState, vm: ChatViewModel) {
+    val machine = s.answeredBy ?: return
+    if (s.conversationId == null) return
+    var open by rememberSaveable { mutableStateOf(false) }
+    Text(
+        "Trace · on $machine",
+        style = HudText.meta,
+        modifier = Modifier.fillMaxWidth().clickable { open = true }.padding(horizontal = 16.dp, vertical = 2.dp),
+    )
+    val fetch = if (open) vm.traceFetcher() else null
+    if (open && fetch != null) {
+        io.github.sebbejohansson.yggdrasil.nodes.TraceDialog("Trace of this chat", "on $machine · over the tailnet", fetch) { open = false }
     }
 }
 

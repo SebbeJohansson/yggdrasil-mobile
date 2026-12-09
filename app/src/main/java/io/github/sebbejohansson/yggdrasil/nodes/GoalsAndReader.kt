@@ -275,6 +275,9 @@ private const val TAIL_BYTES = 400_000
 @Composable
 fun TranscriptDialog(target: ReadTarget, vm: CodeViewModel, onDismiss: () -> Unit) {
     var entries by remember(target.session) { mutableStateOf<List<TranscriptEntry>>(emptyList()) }
+    // The same transcript as a trace (steps, durations) instead of a conversation.
+    var raw by remember(target.session) { mutableStateOf("") }
+    var trace by androidx.compose.runtime.saveable.rememberSaveable(target.session) { mutableStateOf(false) }
     var error by remember(target.session) { mutableStateOf<String?>(null) }
     var loaded by remember(target.session) { mutableStateOf(false) }
     var draft by remember(target.session) { mutableStateOf("") }
@@ -295,6 +298,7 @@ fun TranscriptDialog(target: ReadTarget, vm: CodeViewModel, onDismiss: () -> Uni
                 .onSuccess { t ->
                     if (!t.unchanged) {
                         entries = Transcript.read(t.text)
+                        raw = t.text
                         since = t.stamp
                     }
                     error = null
@@ -319,11 +323,16 @@ fun TranscriptDialog(target: ReadTarget, vm: CodeViewModel, onDismiss: () -> Uni
                     Text(target.name, style = HudText.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     HudLabel("on ${target.machineLabel} · ${if (canType) "type below to reply" else "read only"} · over the tailnet")
                 }
+                HudButton(if (trace) "Chat" else "Trace", { trace = !trace }, kind = HudButtonKind.SMALL)
+                androidx.compose.foundation.layout.Spacer(Modifier.padding(horizontal = 3.dp))
                 HudButton("Close", onDismiss, kind = HudButtonKind.SMALL)
             }
             error?.let { HudLabel(it, color = Hud.amber) }
             if (loaded && entries.isEmpty() && error == null) Text("Nothing said yet.", style = HudText.small.copy(color = Hud.overlay0))
-            Box(Modifier.weight(1f)) {
+            if (trace) {
+                val steps = remember(raw) { Trace.build(raw) }
+                TraceList(steps, Modifier.weight(1f))
+            } else Box(Modifier.weight(1f)) {
                 LazyColumn(state = list, modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(entries) { e -> EntryView(e) }
                 }

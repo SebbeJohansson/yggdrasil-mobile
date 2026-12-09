@@ -214,6 +214,17 @@ class ChatViewModel(
         }
     }
 
+    /**
+     * The end of the open chat's session on the machine answering it, for the
+     * Ask tab's trace; null when this phone answers or there is no chat yet.
+     */
+    fun traceFetcher(): (suspend (String?) -> io.github.sebbejohansson.yggdrasil.nodes.RemoteTranscript)? {
+        val machineId = settings.answeredBy ?: return null
+        val id = chat.conversationId ?: return null
+        val m = machines ?: return null
+        return { since -> m.transcript(machineId, NornChat.session(id), null, 400_000, since) }
+    }
+
     /** Who answers: this phone (null) or a machine; with the machines that could, for Settings → Assistant. */
     fun answeredBy(): String? = settings.answeredBy
     fun answerers(): List<io.github.sebbejohansson.yggdrasil.nodes.Machine> {
