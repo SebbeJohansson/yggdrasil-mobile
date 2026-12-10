@@ -236,6 +236,24 @@ class MachineService(
         client.ask(question, session)
     }
 
+    /**
+     * "Make goal" on an answer in Ask: [machineId]'s Sindri drafts the goal (or the answer is split
+     * here when it can't), then it is created there as a draft. The line to show: what was made, or why not.
+     */
+    suspend fun makeGoal(machineId: String, answer: String, session: String): String = withContext(io) {
+        val machine = settings.list().firstOrNull { it.id == machineId } ?: return@withContext "no machine called $machineId here any more"
+        if (_status.value.any { it.machine.id == machineId && it.refused }) return@withContext "${machine.label} is a work machine"
+        runCatching {
+            val client = clientFor(machine, settings.token(machine.id))
+            val draft = client.draftGoal(answer, session) ?: GoalDrafts.local(answer, session)
+                ?: return@runCatching "There is nothing in that answer to make a goal of"
+            val goal = client.createGoal(draft.title, draft.repos, draft.source, draft.context)
+                ?: return@runCatching "${machine.label} did not return the goal"
+            runCatching { refresh() }
+            GoalDrafts.made(draft, goal, machine.label)
+        }.getOrElse { it.message ?: "it did not work" }
+    }
+
     /** The machines whose Norn was up last time, for the Answered by choice. */
     fun withNorn(): List<Machine> = _status.value.filter { s -> !s.refused && s.parts.any { it.name == "norn" && it.up } }.map { it.machine }
 

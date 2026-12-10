@@ -65,9 +65,10 @@ fun ChatScreen(vm: ChatViewModel, onSettings: () -> Unit = {}) {
         NornPage.CHAT -> Column(Modifier.fillMaxSize()) {
             Header(s, onChats = { vm.refreshChats(); page = NornPage.CHATS }, onMemory = { page = NornPage.MEMORY }, onNew = vm::newChat)
             SetupNotice(s, onSettings)
-            Transcript(s, Modifier.weight(1f))
+            Transcript(s, Modifier.weight(1f), onMakeGoal = if (s.answeredBy != null) vm::makeGoal else null)
             UsageLine(s)
             TraceLine(s, vm)
+            s.goalNote?.let { Text(it, style = HudText.small.copy(color = Hud.green), modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
             s.error?.let {
                 Text(
                     it,
@@ -168,7 +169,7 @@ private fun SetupNotice(s: ChatUiState, onSettings: () -> Unit) {
 }
 
 @Composable
-private fun Transcript(s: ChatUiState, modifier: Modifier) {
+private fun Transcript(s: ChatUiState, modifier: Modifier, onMakeGoal: ((String) -> Unit)? = null) {
     val list = rememberLazyListState()
     val count = s.messages.size + if (s.pending != null) 1 else 0
     LaunchedEffect(count, s.pending?.length) {
@@ -189,7 +190,7 @@ private fun Transcript(s: ChatUiState, modifier: Modifier) {
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
     ) {
         items(s.messages) { m ->
-            if (m.role == LlmRole.USER) YouLine(m.text) else AnswerLine(m.text, writing = false)
+            if (m.role == LlmRole.USER) YouLine(m.text) else AnswerLine(m.text, writing = false, onMakeGoal = if (s.pending == null) onMakeGoal else null)
         }
         s.pending?.let { item { AnswerLine(it, writing = true) } }
         if (s.learned.isNotEmpty()) {
@@ -215,7 +216,7 @@ private fun YouLine(text: String) {
 }
 
 @Composable
-private fun AnswerLine(text: String, writing: Boolean) {
+private fun AnswerLine(text: String, writing: Boolean, onMakeGoal: ((String) -> Unit)? = null) {
     Column(Modifier.fillMaxWidth()) {
         HudLabel("Yggdrasil", color = Hud.yellow, style = HudText.label.copy(fontSize = 10.sp))
         Spacer(Modifier.padding(top = 3.dp))
@@ -230,6 +231,11 @@ private fun AnswerLine(text: String, writing: Boolean) {
                 )
                 if (writing) Cursor()
             }
+        }
+        // A machine answered: its answer can become a draft goal there (Sindri drafts it by its guide for goals).
+        if (onMakeGoal != null && text.isNotBlank()) {
+            Spacer(Modifier.padding(top = 4.dp))
+            HudButton("Make goal", { onMakeGoal(text) }, kind = HudButtonKind.SMALL)
         }
     }
 }

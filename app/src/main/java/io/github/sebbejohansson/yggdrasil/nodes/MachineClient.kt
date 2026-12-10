@@ -99,6 +99,15 @@ open class MachineClient(private val machine: Machine, private val token: String
     /** Its goals (Sindri's GET /v1/goals). */
     fun goals(): List<MachineGoal> = Goals.parse(call("sindri", "GET", "/v1/goals"))
 
+    /**
+     * Sindri's draft of a goal from an answer in Ask (POST /v1/goals/draft; it writes nothing).
+     * Null from a Sindri without the route (404/405) or a draft with no title, so the caller
+     * splits the answer itself. The local model drafts, so this waits up to two minutes.
+     */
+    fun draftGoal(text: String, session: String?): GoalDraft? =
+        try { GoalDrafts.parse(call("sindri", "POST", "/v1/goals/draft", GoalDrafts.requestBody(text, session), timeoutMs = 120_000)) }
+        catch (e: Exception) { null }
+
     /** A new draft goal in [repos]; [source] and [context] are an imported candidate's. */
     fun createGoal(title: String, repos: List<String>, source: String = "manual", context: String = "", models: GoalModels? = null): MachineGoal? {
         val body = JSONObject().put("title", title.trim()).put("repos", org.json.JSONArray(repos)).put("source", source)

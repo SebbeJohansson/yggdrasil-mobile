@@ -328,7 +328,7 @@ its parts from its Ratatoskr, and its version is compared with the newest
 release as the widget's Health page does (`YggReleases`). Its Norn answers
 the Ask tab when Settings → Assistant → Answered by names it, as the
 dashboard's assistant picker; unlike the dashboard, only the chat moves (the
-phone's inbox, calendar and messages are its own). Its goals are listed in
+phone's inbox, calendar and messages are its own). An answer there has Make goal, as the dashboard's (`K/nodes/GoalDraft.kt`: Sindri's `POST /v1/goals/draft`, then `POST /v1/goals`; it opens no goal page, the line under the chat says what was made). Its goals are listed in
 play with Start, Resume, New and Import from TODO, Linear or GitHub
 (`K/nodes/Goals.kt`, `K/nodes/GoalImport.kt`, Sindri's
 `GET /v1/goals/candidates`), and a finished one ships through Sindri

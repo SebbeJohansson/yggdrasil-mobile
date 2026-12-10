@@ -55,6 +55,8 @@ data class ChatUiState(
     val usage: io.github.sebbejohansson.yggdrasil.nodes.UsageReport? = null,
     /** Where [usage] was read: "VPS's Sindri" or "this phone". */
     val usageFrom: String? = null,
+    /** What "Make goal" on an answer did: the goal made, or why not. */
+    val goalNote: String? = null,
 ) {
     val busy get() = pending != null
 }
@@ -225,6 +227,15 @@ class ChatViewModel(
         return { since -> m.transcript(machineId, NornChat.session(id), null, 400_000, since) }
     }
 
+    /** "Make goal" on an answer: the machine drafts and creates it; [ChatUiState.goalNote] says what happened. */
+    fun makeGoal(answer: String) {
+        val machineId = settings.answeredBy ?: return
+        val m = machines ?: return
+        val session = NornChat.session(chat.conversationId ?: 0)
+        _state.update { it.copy(goalNote = "Making a goal from that answer…") }
+        viewModelScope.launch { _state.update { it.copy(goalNote = m.makeGoal(machineId, answer, session)) } }
+    }
+
     /** Who answers: this phone (null) or a machine; with the machines that could, for Settings → Assistant. */
     fun answeredBy(): String? = settings.answeredBy
     fun answerers(): List<io.github.sebbejohansson.yggdrasil.nodes.Machine> {
@@ -256,7 +267,7 @@ class ChatViewModel(
         stop()
         chat.startNew()
         showChat()
-        _state.update { it.copy(error = null, learned = emptyList()) }
+        _state.update { it.copy(error = null, learned = emptyList(), goalNote = null) }
     }
 
     /** The list of chats, read again (opening the Chats page). */
