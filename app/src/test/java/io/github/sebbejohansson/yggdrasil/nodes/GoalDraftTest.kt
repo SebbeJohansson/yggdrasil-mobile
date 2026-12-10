@@ -3,7 +3,6 @@ package io.github.sebbejohansson.yggdrasil.nodes
 import android.app.Application
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -12,48 +11,31 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class GoalDraftTest {
-    private val answer = """Use this as the goal:
+    private val answer = "Here is a goal.\n\n```goal\n{\"title\":\"Old\",\"context\":\"x\"}\n```\nOr better:\n```goal\n{\"title\":\"Store snapshots\",\"repos\":[\"svc-brand-api\"],\"context\":\"Goal: a\\n\\nDone when: b\"}\n```"
 
-> **Goal:** Store snapshots in Table Storage instead of the local cache file. A restart then loads the last one.
->
-> **Done when:** a restart serves the last stored snapshot.
-
-Open question: should the unused SQL database be dropped?"""
-
-    @Test fun readsSindrisDraft() {
-        val d = GoalDrafts.parse("""{"title":" Store snapshots ","context":"Goal: x","repos":["svc-brand-api"],"source":"ask:phone-3","open":["drop SQL?"]}""")!!
+    @Test fun theLastGoalBlockWins() {
+        val d = GoalDrafts.of(answer)!!
         assertEquals("Store snapshots", d.title)
         assertEquals(listOf("svc-brand-api"), d.repos)
-        assertEquals("ask:phone-3", d.source)
-        assertEquals(listOf("drop SQL?"), d.open)
+        assertEquals("Goal: a\n\nDone when: b", d.context)
     }
 
-    @Test fun aDraftWithoutATitleIsNotOne() {
-        assertNull(GoalDrafts.parse("""{"title":"  ","context":"x"}"""))
-        assertNull(GoalDrafts.parse("not json"))
+    @Test fun noBlockOrNoTitleIsNoGoal() {
+        assertNull(GoalDrafts.of("just prose"))
+        assertNull(GoalDrafts.of("```goal\n{\"title\":\" \"}\n```"))
+        assertNull(GoalDrafts.of("```goal\nnot json\n```"))
     }
 
-    @Test fun splitsTheAnswerWhenSindriCannot() {
-        val d = GoalDrafts.local(answer, "phone-3")!!
-        assertEquals("Store snapshots in Table Storage instead of the local cache file.", d.title)
-        assertTrue(d.context.startsWith("**Goal:**"))
-        assertTrue("Done when" in d.context)
-        assertEquals(listOf("should the unused SQL database be dropped?"), d.open)
-        assertEquals("ask:phone-3", d.source)
-        assertTrue("Open question" !in d.context)
+    @Test fun readsTheMadeGoal() {
+        val (d, id) = GoalDrafts.parseMade("""{"draft":{"title":"T","repos":["a"],"context":"c"},"goal":{"id":42}}""")!!
+        assertEquals("T", d.title)
+        assertEquals(42L, id)
+        assertNull(GoalDrafts.parseMade("""{"draft":{"title":"T"}}"""))
     }
 
-    @Test fun anAnswerWithoutGoalIsAllContext() {
-        val d = GoalDrafts.local("Fix the login redirect. It loops.", null)!!
-        assertEquals("Fix the login redirect.", d.title)
-        assertEquals("ask", d.source)
-        assertNull(GoalDrafts.local("   ", null))
-    }
-
-    @Test fun requestCarriesTheWordsAndChat() {
+    @Test fun requestCarriesTheAnswerAndChat() {
         val b = GoalDrafts.requestBody("hello", "phone-3")
         assertEquals("hello", b.getString("text"))
         assertEquals("phone-3", b.getString("session"))
-        assertTrue(!GoalDrafts.requestBody("hello", null).has("session"))
     }
 }

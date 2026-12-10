@@ -3,90 +3,48 @@ package io.github.sebbejohansson.yggdrasil.nodes
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** A goal drafted from an answer in Ask; nothing of it is stored until it is created. */
-data class GoalDraft(
-    val title: String,
-    val context: String,
-    val repos: List<String>,
-    val source: String,
-    /** Questions the goal should settle: shown to the person, not stored. */
-    val open: List<String>,
-)
+/** The goal a Norn answer in Ask proposes, in the answer's ```goal block. */
+data class GoalDraft(val title: String, val repos: List<String>, val context: String)
 
 /**
- * A goal made from an answer in Ask, the dashboard's "Make goal" (its
- * `goalDraft.ts`): Sindri drafts it (POST /v1/goals/draft, following the
- * guide Yggdrasil keeps for writing goals), then the draft is created like
- * any new goal. A Sindri without that route gets the answer's own "Goal:" /
- * "Done when:" text split here instead, so the button always has something
- * to make. Pure, so it is tested without a machine.
+ * A goal made from an answer in Ask, the dashboard's "Create goal". Norn,
+ * told to by Yggdrasil's guide for writing goals, ends such an answer with a
+ * fenced `goal` block of JSON; `POST /v1/ask/goal` on that machine's Norn
+ * turns the answer into a draft goal at its Sindri. Pure, so it is tested
+ * without a machine.
  */
 object GoalDrafts {
-    const val MAX_TITLE = 200
-    const val MAX_CONTEXT = 20_000
+    private val block = Regex("```goal\\s*\\n(.*?)```", RegexOption.DOT_MATCHES_ALL)
 
-    /** The body of POST /v1/goals/draft: the answer's words and the chat they came from. */
-    fun requestBody(text: String, session: String?): JSONObject =
-        JSONObject().put("text", text.take(MAX_CONTEXT)).apply { session?.let { put("session", it) } }
+    /** The last ```goal block of [text] with a title (the last wins, as on the dashboard); null when there is none. */
+    fun of(text: String): GoalDraft? {
+        val json = block.findAll(text).lastOrNull()?.groupValues?.get(1) ?: return null
+        return parse(runCatching { JSONObject(json) }.getOrNull())
+    }
 
-    /** Sindri's draft; null when it has no title (then the answer is split here). */
-    fun parse(json: String): GoalDraft? {
+    /** The body of POST /v1/ask/goal. */
+    fun requestBody(text: String, session: String): JSONObject = JSONObject().put("text", text).put("session", session)
+
+    /** The goal's id and draft from the 201 answer of POST /v1/ask/goal; null when it has no goal. */
+    fun parseMade(json: String): Pair<GoalDraft, Long>? {
         val o = runCatching { JSONObject(json) }.getOrNull() ?: return null
-        val title = o.optString("title").trim().take(MAX_TITLE)
-        if (title.isEmpty()) return null
-        return GoalDraft(
-            title = title,
-            context = o.optString("context").take(MAX_CONTEXT),
-            repos = strings(o.optJSONArray("repos")),
-            source = o.optString("source").ifBlank { "ask" }.take(300),
-            open = strings(o.optJSONArray("open")),
-        )
+        val draft = parse(o.optJSONObject("draft")) ?: return null
+        val id = o.optJSONObject("goal")?.optLong("id", 0) ?: 0
+        return if (id > 0) draft to id else null
+    }
+
+    private fun parse(o: JSONObject?): GoalDraft? {
+        val title = o?.optString("title")?.trim().orEmpty()
+        if (o == null || title.isEmpty()) return null
+        return GoalDraft(title, strings(o.optJSONArray("repos")), o.optString("context"))
     }
 
     private fun strings(a: JSONArray?): List<String> =
         (0 until (a?.length() ?: 0)).mapNotNull { a!!.optString(it).trim().ifEmpty { null } }
 
-    /** The first sentence of a goal as one line without markdown marks. */
-    fun titleOf(text: String): String {
-        val plain = text.replace(Regex("[`*_#>]"), "").replace(Regex("\\s+"), " ").trim()
-        val sentence = Regex("^(.+?[.!?])(\\s|$)").find(plain)?.groupValues?.get(1) ?: plain
-        return if (sentence.length > MAX_TITLE) sentence.take(MAX_TITLE - 1).trimEnd() + "…" else sentence
-    }
-
-    /**
-     * A draft from an answer shaped "Goal: … Done when: … Open question: …":
-     * an intro line ("Use this as the goal:") is left out, "Open question"
-     * lines become [GoalDraft.open], and an answer with no "Goal:" is the
-     * whole context. Null when there are no words.
-     */
-    fun local(text: String, session: String?): GoalDraft? {
-        val body = text.replace("\r\n", "\n").trim()
-        if (body.isEmpty()) return null
-        val open = mutableListOf<String>()
-        val kept = mutableListOf<String>()
-        val question = Regex("^\\s*(?:\\*\\*)?open questions?(?:\\*\\*)?\\s*:?\\s*(.*)$", RegexOption.IGNORE_CASE)
-        for (line in body.split('\n')) {
-            val m = question.find(line)
-            if (m != null) {
-                m.groupValues[1].trim().takeIf { it.isNotEmpty() }?.let { open += it }
-            } else {
-                kept += line
-            }
-        }
-        var context = kept.joinToString("\n").trim()
-        val goalAt = Regex("^[>\\s]*(?:\\*\\*)?goal(?:\\*\\*)?\\s*:", setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE)).find(context)
-        if (goalAt != null) context = context.substring(goalAt.range.first)
-        context = context.replace(Regex("^[>\\s]*", RegexOption.MULTILINE)) { it.value.replace(">", "") }.trim()
-        val titleSource = if (goalAt != null) context.replace(Regex("^(?:\\*\\*)?goal(?:\\*\\*)?\\s*:\\s*", RegexOption.IGNORE_CASE), "") else context
-        val title = titleOf(titleSource)
-        if (title.isEmpty()) return null
-        return GoalDraft(title, context.take(MAX_CONTEXT), emptyList(), if (session != null) "ask:$session".take(300) else "ask", open)
-    }
-
     /** What to tell the person once the goal exists. */
-    fun made(draft: GoalDraft, goal: MachineGoal, machine: String): String {
+    fun made(draft: GoalDraft, id: Long, machine: String): String {
         val where = if (draft.repos.isEmpty()) "no project yet: pick one when you open it" else draft.repos.joinToString(", ")
-        val open = if (draft.open.isEmpty()) "" else "\nTo settle: " + draft.open.joinToString(" · ")
-        return "Draft goal ${goal.id} made on $machine (Code → Goals): ${goal.title}\n$where$open"
+        return "Draft goal $id made on $machine (Code → Goals): ${draft.title}\n$where"
     }
 }

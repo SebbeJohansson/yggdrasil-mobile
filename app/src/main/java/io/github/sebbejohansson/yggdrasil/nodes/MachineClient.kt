@@ -100,13 +100,12 @@ open class MachineClient(private val machine: Machine, private val token: String
     fun goals(): List<MachineGoal> = Goals.parse(call("sindri", "GET", "/v1/goals"))
 
     /**
-     * Sindri's draft of a goal from an answer in Ask (POST /v1/goals/draft; it writes nothing).
-     * Null from a Sindri without the route (404/405) or a draft with no title, so the caller
-     * splits the answer itself. The local model drafts, so this waits up to two minutes.
+     * A draft goal from an answer of its Norn's that holds a ```goal block (POST /v1/ask/goal):
+     * Norn drafts nothing itself, it creates the goal at Sindri. The goal's draft and id.
      */
-    fun draftGoal(text: String, session: String?): GoalDraft? =
-        try { GoalDrafts.parse(call("sindri", "POST", "/v1/goals/draft", GoalDrafts.requestBody(text, session), timeoutMs = 120_000)) }
-        catch (e: Exception) { null }
+    fun makeGoal(text: String, session: String): Pair<GoalDraft, Long> =
+        GoalDrafts.parseMade(call("norn", "POST", "/v1/ask/goal", GoalDrafts.requestBody(text, session), timeoutMs = 30_000))
+            ?: error("it made no goal from that answer")
 
     /** A new draft goal in [repos]; [source] and [context] are an imported candidate's. */
     fun createGoal(title: String, repos: List<String>, source: String = "manual", context: String = "", models: GoalModels? = null): MachineGoal? {

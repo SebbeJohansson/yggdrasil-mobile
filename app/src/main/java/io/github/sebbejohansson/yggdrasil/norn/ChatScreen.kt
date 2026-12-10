@@ -38,6 +38,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.sebbejohansson.yggdrasil.llm.LlmRole
 import io.github.sebbejohansson.yggdrasil.llm.ProviderStatus
 import io.github.sebbejohansson.yggdrasil.model.DownloadState
+import io.github.sebbejohansson.yggdrasil.nodes.GoalDrafts
 import io.github.sebbejohansson.yggdrasil.nodes.Usage
 import io.github.sebbejohansson.yggdrasil.nodes.UsageDialog
 import io.github.sebbejohansson.yggdrasil.ui.Hud
@@ -232,10 +233,10 @@ private fun AnswerLine(text: String, writing: Boolean, onMakeGoal: ((String) -> 
                 if (writing) Cursor()
             }
         }
-        // A machine answered: its answer can become a draft goal there (Sindri drafts it by its guide for goals).
-        if (onMakeGoal != null && text.isNotBlank()) {
+        // A machine's Norn ended its answer with a goal block: it can become a draft goal there.
+        if (onMakeGoal != null && GoalDrafts.of(text) != null) {
             Spacer(Modifier.padding(top = 4.dp))
-            HudButton("Make goal", { onMakeGoal(text) }, kind = HudButtonKind.SMALL)
+            HudButton("Create goal", { onMakeGoal(text) }, kind = HudButtonKind.SMALL)
         }
     }
 }

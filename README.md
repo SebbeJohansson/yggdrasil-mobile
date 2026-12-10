@@ -263,13 +263,12 @@ Each machine's other parts are asked the same way, each on its own port:
   **Check for Yggdrasil updates**, on each card and under Settings →
   Connection → Machines, asks GitHub for the newest release now instead of
   waiting for the 30-minute check, and reads every machine again.
-- **Make goal:** when a machine's Norn answers the Ask tab, every answer has a
-  **Make goal** button. That machine's Sindri drafts a goal from it
-  (`POST /v1/goals/draft`, following Yggdrasil's own guide for writing goals:
-  title, goal, done when, constraints, repos) and the draft is created there as
-  a draft goal; a line under the chat says which, and what is still open. A
-  Sindri without the route gets the answer's own "Goal:" / "Done when:" text
-  split on the phone instead. Start it from Code → Goals.
+- **Create goal:** when a machine's Norn answers the Ask tab and ends an
+  answer with a goal (it does when asked to write one, following Yggdrasil's own
+  guide for goals: title, goal, done when, constraints, repos), that answer has
+  a **Create goal** button. It makes a draft goal on that machine
+  (`POST /v1/ask/goal`); a line under the chat says which. Start it from
+  Code → Goals.
 - **Goals:** under its sessions, each machine reached directly lists its goals
   in play, in the order to act on them (needs you, moving, being checked,
   ready to review, drafts), each with its parts (repo and what its agent is doing) and what it
