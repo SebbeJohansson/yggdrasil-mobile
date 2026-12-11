@@ -83,7 +83,7 @@ private fun AutoRow(on: Boolean, catalog: ModelCatalog, enabled: Boolean, onChan
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text("Auto", style = HudText.body.copy(fontWeight = FontWeight.SemiBold, color = if (on) Hud.cyan else Hud.text))
-            Text("For every phase left on Default: plan on ${catalog.autoPlan}, code on ${catalog.autoCode}, the other agents on ${catalog.autoOther}.",
+            Text(Models.autoLine(catalog),
                 style = HudText.small.copy(color = Hud.overlay1))
         }
         HudToggle(on, { if (enabled) onChange(it) })
@@ -96,7 +96,7 @@ private fun PhaseRow(phase: String, models: GoalModels, catalog: ModelCatalog, e
     val value = models[phase].orEmpty()
     val custom = value.isNotEmpty() && value !in catalog.aliases
     var typing by remember(phase) { mutableStateOf(custom) }
-    val ifUnset = Models.effective(phase, models.with(phase, null), catalog)
+    val defaultLabel = Models.defaultChip(phase, models, catalog)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(when (phase) { "plan" -> "Plan"; "code" -> "Code"; else -> "Everything else" },
@@ -109,7 +109,7 @@ private fun PhaseRow(phase: String, models: GoalModels, catalog: ModelCatalog, e
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             val def = value.isEmpty() && !typing
-            HudButton(if (def) "\u2713 Default \u00b7 ${ifUnset.model}" else "Default \u00b7 ${ifUnset.model}",
+            HudButton(if (def) "\u2713 $defaultLabel" else defaultLabel,
                 { typing = false; onChange(models.with(phase, null)) },
                 kind = if (def) HudButtonKind.SELECTED else HudButtonKind.SMALL, enabled = enabled)
             catalog.aliases.forEach { a ->

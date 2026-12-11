@@ -90,4 +90,14 @@ class GoalModelsTest {
         assertEquals(Effective("sonnet", "from Everything else"), Models.effective("plan", GoalModels(default = "sonnet", auto = true), c))
         assertEquals(Effective("haiku", "picked here"), Models.effective("plan", GoalModels(plan = "haiku", default = "opus"), c))
     }
+
+    @Test fun pickerShowsCodeOnSonnetUnderAuto() {
+        val auto = GoalModels(auto = true)
+        listOf(ModelCatalog.BUILT_IN, ModelCatalog.parse("""{"aliases":["opus","sonnet"],"auto":{"plan":"opus","code":"sonnet","default":"sonnet"}}""")!!).forEach { c ->
+            assertEquals("For every phase left on Default: plan on opus, code on sonnet, the other agents on sonnet.", Models.autoLine(c))
+            assertEquals("Default \u00b7 opus", Models.defaultChip("plan", auto, c))
+            assertEquals("Default \u00b7 sonnet", Models.defaultChip("code", auto, c))
+            assertEquals("Default \u00b7 sonnet", Models.defaultChip("default", auto, c))
+        }
+    }
 }

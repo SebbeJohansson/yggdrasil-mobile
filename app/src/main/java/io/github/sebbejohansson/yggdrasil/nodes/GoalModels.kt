@@ -96,6 +96,14 @@ object Models {
         return Effective(cat.fallback.ifEmpty { "the CLI's own pick" }, "the machine's default")
     }
 
+    /** The Auto row's line in the picker: what Auto gives each phase. */
+    fun autoLine(cat: ModelCatalog): String =
+        "For every phase left on Default: plan on ${cat.autoPlan}, code on ${cat.autoCode}, the other agents on ${cat.autoOther}."
+
+    /** The Default chip of [phase]: what the phase runs on when nothing is picked for it. */
+    fun defaultChip(phase: String, models: GoalModels, cat: ModelCatalog): String =
+        "Default \u00b7 ${effective(phase, models.with(phase, null), cat).model}"
+
     /**
      * Why a typed value is no model, as Sindri would refuse it at creation:
      * an alias or a full id such as `claude-…`; null when it is fine or empty (not set).
