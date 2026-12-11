@@ -28,11 +28,11 @@ class ModelsScreenshotTest {
 
     @Test fun picker() {
         compose.mainClock.autoAdvance = false
-        val catalog = ModelCatalog(listOf("opus", "sonnet", "haiku", "fable"), "opus", "sonnet", "sonnet")
+        val catalog = ModelCatalog(listOf("opus", "sonnet", "haiku", "fable"), "opus", "sonnet", "sonnet", "")
         compose.setContent {
             YggTheme {
                 Box(Modifier.fillMaxSize().background(Hud.base).padding(14.dp)) {
-                    GoalModelsEditor(GoalModels(plan = "opus", default = "haiku", auto = true), catalog) {}
+                    GoalModelsEditor(GoalModels(code = "haiku", auto = true), catalog) {}
                 }
             }
         }

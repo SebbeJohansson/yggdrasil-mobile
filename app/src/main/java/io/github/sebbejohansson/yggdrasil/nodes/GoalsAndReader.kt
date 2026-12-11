@@ -71,12 +71,14 @@ fun MachineGoals(d: DeviceSessions, goals: List<MachineGoal>, vm: CodeViewModel,
     var title by remember(d.device) { mutableStateOf("") }
     var repos by remember(d.device) { mutableStateOf(listOf<String>()) }
     var adding by remember(d.device) { mutableStateOf(false) }
-    var models by remember(d.device) { mutableStateOf(GoalModels()) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val autoChoice = remember { AutoModelChoice(context) }
+    var models by remember(d.device) { mutableStateOf(GoalModels(auto = autoChoice.auto)) }
+    var modelsOpen by remember(d.device) { mutableStateOf(false) }
     var catalog by remember(d.device) { mutableStateOf(ModelCatalog.BUILT_IN) }
     // What this machine's Sindri lets you pick; the built-in list stands until it answers (an older one never does).
     LaunchedEffect(d.device) { vm.onMachine(d.device) { it.models() }.onSuccess { c -> if (c != null) catalog = c } }
     var files by remember(d.device) { mutableStateOf(listOf<Pair<String, ByteArray>>()) }
-    val context = androidx.compose.ui.platform.LocalContext.current
     val picker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         var next = files
         val problems = mutableListOf<String>()
@@ -140,8 +142,8 @@ fun MachineGoals(d: DeviceSessions, goals: List<MachineGoal>, vm: CodeViewModel,
                 }
             }
             HudButton("Attach files", { picker.launch(arrayOf("*/*")) }, kind = HudButtonKind.SMALL)
-            HudLabel("Models (optional)", color = Hud.overlay2)
-            GoalModelsEditor(models, catalog) { models = it }
+            GoalModelsButton(models, catalog, modelsOpen) { modelsOpen = !modelsOpen }
+            if (modelsOpen) GoalModelsEditor(models, catalog) { models = it }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 HudButton("Create draft", {
                     val problem = Goals.checkNew(title, repos, models, catalog.aliases)
@@ -151,6 +153,7 @@ fun MachineGoals(d: DeviceSessions, goals: List<MachineGoal>, vm: CodeViewModel,
                         val t = title
                         val r = repos
                         val m = models
+                        autoChoice.auto = m.auto
                         val attach = files
                         scope.launch {
                             var failed = listOf<String>()
@@ -159,7 +162,7 @@ fun MachineGoals(d: DeviceSessions, goals: List<MachineGoal>, vm: CodeViewModel,
                                 // The goal exists once it is created; a file that fails is told, not retried silently.
                                 if (goal != null) failed = attach.mapNotNull { (n, b) -> runCatching { c.addGoalFile(goal.id, n, b) }.exceptionOrNull()?.let { "$n: ${it.message}" } }
                             }
-                            if (note == null) { title = ""; repos = emptyList(); models = GoalModels(); files = emptyList(); adding = false }
+                            if (note == null) { title = ""; repos = emptyList(); models = GoalModels(auto = autoChoice.auto); modelsOpen = false; files = emptyList(); adding = false }
                             if (failed.isNotEmpty()) note = "Goal made, but not attached: " + failed.joinToString("; ")
                         }
                     }

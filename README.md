@@ -277,13 +277,16 @@ Each machine's other parts are asked the same way, each on its own port:
   Claude usage, and **New goal** makes a draft in up to 4 of its projects,
   with context files (**Attach files**: pictures or any other file, up to 8
   of 10 MB each, sent to Sindri once the draft exists; **Open** lists them
-  in a Context files card), an optional model per phase (plan, code, other agents: an alias such
-  as opus or sonnet, or a full model id) and an Auto switch. The picker lists
-  what that machine's Sindri says can be picked (the built-in list for an
-  older one); each phase is a panel whose first chip, **Default**, names what
-  it runs on when left alone, the picked chip carries a tick, and a *Using*
-  line says which model and why (picked, Other agents, Auto, the machine's
-  default). A goal's Models
+  in a Context files card), an optional model per phase (plan, code, everything else: an alias such
+  as opus or sonnet, or a full model id under **Other…**) and Auto. The
+  **Models** button names what the goal will run on and opens the picker as a
+  raised panel under it. Auto is first and on for a new goal; the phone
+  remembers whether it was on for the last goal you made. Auto puts plan on
+  opus and code and the rest on sonnet, for every phase left on Default (the
+  machine's Sindri says which; the built-in list for an older one). Each
+  phase's first chip, **Default**, names what it runs on when left alone,
+  the picked chip carries a tick, and a *Runs on* line says which model and
+  why (picked, Everything else, Auto, the machine's default). A goal's Models
   card shows what each phase resolved to and which rule decided it, and
   **Change models** edits them; running agents keep their model.
   **Open** (or a tap on the goal) shows all of it: each part's last words as

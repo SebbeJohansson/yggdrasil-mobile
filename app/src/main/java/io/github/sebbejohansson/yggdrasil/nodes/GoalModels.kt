@@ -39,18 +39,24 @@ data class ResolvedModel(val model: String, val rule: String)
 
 /**
  * What a machine's Sindri says can be picked (GET /v1/models): the aliases in
- * display order, which models Auto gives work agents (plan, code) and the
- * others, and the model when no rule matches (`fallback`, "" = the CLI's own).
- * [BUILT_IN] is used until it answers and for an older Sindri without the route.
+ * display order, what Auto gives each phase (`auto.plan`, `auto.code`,
+ * `auto.default`) and the model when no rule matches (`fallback`, "" = the
+ * CLI's own). An older Sindri said only `work` (plan and code) and `other`;
+ * those stand in for a phase it doesn't name. [BUILT_IN] is used until it
+ * answers and for a Sindri without the route.
  */
 data class ModelCatalog(
     val aliases: List<String>,
-    val autoWork: String,
+    val autoPlan: String,
+    val autoCode: String,
     val autoOther: String,
     val fallback: String,
 ) {
+    /** What Auto gives [phase]. */
+    fun auto(phase: String): String = when (phase) { "plan" -> autoPlan; "code" -> autoCode; else -> autoOther }
+
     companion object {
-        val BUILT_IN = ModelCatalog(listOf("opus", "sonnet", "haiku", "fable"), "opus", "sonnet", "")
+        val BUILT_IN = ModelCatalog(listOf("opus", "sonnet", "haiku", "fable"), "opus", "sonnet", "sonnet", "")
 
         /** Null when [text] isn't the route's answer, so the caller keeps the built-in list. */
         fun parse(text: String): ModelCatalog? {
@@ -59,10 +65,12 @@ data class ModelCatalog(
             val aliases = (0 until list.length()).mapNotNull { list.optString(it).trim().ifEmpty { null } }
             if (aliases.isEmpty()) return null
             val auto = o.optJSONObject("auto")
+            fun pick(vararg keys: String) = keys.firstNotNullOfOrNull { k -> auto?.optString(k)?.trim()?.ifEmpty { null } }
             return ModelCatalog(
                 aliases,
-                auto?.optString("work")?.ifEmpty { null } ?: BUILT_IN.autoWork,
-                auto?.optString("other")?.ifEmpty { null } ?: BUILT_IN.autoOther,
+                pick("plan", "work") ?: BUILT_IN.autoPlan,
+                pick("code", "work") ?: BUILT_IN.autoCode,
+                pick("default", "other") ?: BUILT_IN.autoOther,
                 o.optString("fallback"),
             )
         }
@@ -83,8 +91,8 @@ object Models {
      */
     fun effective(phase: String, models: GoalModels, cat: ModelCatalog): Effective {
         models[phase]?.let { return Effective(it, "picked here") }
-        if (phase != "default") models.default?.let { return Effective(it, "from Other agents") }
-        if (models.auto) return Effective(if (phase == "default") cat.autoOther else cat.autoWork, "Auto")
+        if (phase != "default") models.default?.let { return Effective(it, "from Everything else") }
+        if (models.auto) return Effective(cat.auto(phase), "Auto")
         return Effective(cat.fallback.ifEmpty { "the CLI's own pick" }, "the machine's default")
     }
 

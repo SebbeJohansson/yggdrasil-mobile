@@ -63,6 +63,9 @@ class GoalModelsTest {
     @Test fun catalogReadsSindrisAnswerAndFallsBackOtherwise() {
         val c = ModelCatalog.parse("""{"aliases":["opus","sonnet"],"auto":{"work":"opus","other":"haiku"},"fallback":"sonnet"}""")!!
         assertEquals(listOf("opus", "sonnet"), c.aliases)
+        // An older Sindri's work/other stand in for plan, code and the rest.
+        assertEquals("opus", c.autoPlan)
+        assertEquals("opus", c.autoCode)
         assertEquals("haiku", c.autoOther)
         assertEquals("sonnet", c.fallback)
         assertNull(ModelCatalog.parse("not json"))
@@ -71,12 +74,20 @@ class GoalModelsTest {
         assertNull(Models.check("plan", "sonnet", c.aliases))
     }
 
+    @Test fun catalogReadsAutoPerPhase() {
+        val c = ModelCatalog.parse("""{"aliases":["opus","sonnet"],"auto":{"plan":"opus","code":"sonnet","default":"sonnet","work":"opus","other":"sonnet"},"fallback":""}""")!!
+        assertEquals(listOf("opus", "sonnet", "sonnet"), listOf(c.autoPlan, c.autoCode, c.autoOther))
+        // Without an answer: plan on opus, code and the rest on sonnet.
+        assertEquals(listOf("opus", "sonnet", "sonnet"), ModelCatalog.BUILT_IN.let { listOf(it.autoPlan, it.autoCode, it.autoOther) })
+    }
+
     @Test fun effectiveModelFollowsSindrisOrder() {
-        val c = ModelCatalog("opus,sonnet,haiku".split(","), "opus", "sonnet", "haiku")
+        val c = ModelCatalog("opus,sonnet,haiku".split(","), "opus", "sonnet", "sonnet", "haiku")
         assertEquals(Effective("haiku", "the machine's default"), Models.effective("plan", GoalModels(), c))
-        assertEquals(Effective("opus", "Auto"), Models.effective("code", GoalModels(auto = true), c))
+        assertEquals(Effective("opus", "Auto"), Models.effective("plan", GoalModels(auto = true), c))
+        assertEquals(Effective("sonnet", "Auto"), Models.effective("code", GoalModels(auto = true), c))
         assertEquals(Effective("sonnet", "Auto"), Models.effective("default", GoalModels(auto = true), c))
-        assertEquals(Effective("sonnet", "from Other agents"), Models.effective("plan", GoalModels(default = "sonnet", auto = true), c))
+        assertEquals(Effective("sonnet", "from Everything else"), Models.effective("plan", GoalModels(default = "sonnet", auto = true), c))
         assertEquals(Effective("haiku", "picked here"), Models.effective("plan", GoalModels(plan = "haiku", default = "opus"), c))
     }
 }
