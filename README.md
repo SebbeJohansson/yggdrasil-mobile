@@ -278,7 +278,12 @@ Each machine's other parts are asked the same way, each on its own port:
   with context files (**Attach files**: pictures or any other file, up to 8
   of 10 MB each, sent to Sindri once the draft exists; **Open** lists them
   in a Context files card), an optional model per phase (plan, code, other agents: an alias such
-  as opus or sonnet, or a full model id) and an Auto switch. A goal's Models
+  as opus or sonnet, or a full model id) and an Auto switch. The picker lists
+  what that machine's Sindri says can be picked (the built-in list for an
+  older one); each phase is a panel whose first chip, **Default**, names what
+  it runs on when left alone, the picked chip carries a tick, and a *Using*
+  line says which model and why (picked, Other agents, Auto, the machine's
+  default). A goal's Models
   card shows what each phase resolved to and which rule decided it, and
   **Change models** edits them; running agents keep their model.
   **Open** (or a tap on the goal) shows all of it: each part's last words as

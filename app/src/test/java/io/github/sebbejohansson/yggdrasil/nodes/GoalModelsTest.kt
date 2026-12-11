@@ -59,4 +59,24 @@ class GoalModelsTest {
         assertEquals("planning", Goals.partLabel("running", "plan"))
         assertEquals("working", Goals.partLabel("running"))
     }
+
+    @Test fun catalogReadsSindrisAnswerAndFallsBackOtherwise() {
+        val c = ModelCatalog.parse("""{"aliases":["opus","sonnet"],"auto":{"work":"opus","other":"haiku"},"fallback":"sonnet"}""")!!
+        assertEquals(listOf("opus", "sonnet"), c.aliases)
+        assertEquals("haiku", c.autoOther)
+        assertEquals("sonnet", c.fallback)
+        assertNull(ModelCatalog.parse("not json"))
+        assertNull(ModelCatalog.parse("""{"aliases":[]}"""))
+        assertNotNull(Models.check("plan", "haiku", c.aliases))
+        assertNull(Models.check("plan", "sonnet", c.aliases))
+    }
+
+    @Test fun effectiveModelFollowsSindrisOrder() {
+        val c = ModelCatalog("opus,sonnet,haiku".split(","), "opus", "sonnet", "haiku")
+        assertEquals(Effective("haiku", "the machine's default"), Models.effective("plan", GoalModels(), c))
+        assertEquals(Effective("opus", "Auto"), Models.effective("code", GoalModels(auto = true), c))
+        assertEquals(Effective("sonnet", "Auto"), Models.effective("default", GoalModels(auto = true), c))
+        assertEquals(Effective("sonnet", "from Other agents"), Models.effective("plan", GoalModels(default = "sonnet", auto = true), c))
+        assertEquals(Effective("haiku", "picked here"), Models.effective("plan", GoalModels(plan = "haiku", default = "opus"), c))
+    }
 }

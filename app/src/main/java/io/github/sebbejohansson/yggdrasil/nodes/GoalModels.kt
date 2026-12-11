@@ -37,22 +37,70 @@ data class GoalModels(
 /** What a phase resolved to and which rule decided it, as Sindri's `resolvedModels` says. */
 data class ResolvedModel(val model: String, val rule: String)
 
+/**
+ * What a machine's Sindri says can be picked (GET /v1/models): the aliases in
+ * display order, which models Auto gives work agents (plan, code) and the
+ * others, and the model when no rule matches (`fallback`, "" = the CLI's own).
+ * [BUILT_IN] is used until it answers and for an older Sindri without the route.
+ */
+data class ModelCatalog(
+    val aliases: List<String>,
+    val autoWork: String,
+    val autoOther: String,
+    val fallback: String,
+) {
+    companion object {
+        val BUILT_IN = ModelCatalog(listOf("opus", "sonnet", "haiku", "fable"), "opus", "sonnet", "")
+
+        /** Null when [text] isn't the route's answer, so the caller keeps the built-in list. */
+        fun parse(text: String): ModelCatalog? {
+            val o = runCatching { JSONObject(text) }.getOrNull() ?: return null
+            val list = o.optJSONArray("aliases") ?: return null
+            val aliases = (0 until list.length()).mapNotNull { list.optString(it).trim().ifEmpty { null } }
+            if (aliases.isEmpty()) return null
+            val auto = o.optJSONObject("auto")
+            return ModelCatalog(
+                aliases,
+                auto?.optString("work")?.ifEmpty { null } ?: BUILT_IN.autoWork,
+                auto?.optString("other")?.ifEmpty { null } ?: BUILT_IN.autoOther,
+                o.optString("fallback"),
+            )
+        }
+    }
+}
+
+/** What a phase runs on and what decided it, for the picker's "Using" line. */
+data class Effective(val model: String, val why: String)
+
 object Models {
-    /** The names Sindri accepts besides a full model id. */
-    val ALIASES = listOf("opus", "sonnet", "haiku", "fable")
+    /** The names Sindri accepts besides a full model id (the built-in list; a machine's own is [ModelCatalog]). */
+    val ALIASES = ModelCatalog.BUILT_IN.aliases
+
+    /**
+     * What [phase] runs on given [models], in Sindri's order: the phase's own
+     * choice, then Other agents' (for plan and code), then Auto's rule, then the
+     * machine's setting. Sindri decides for real; this only previews it.
+     */
+    fun effective(phase: String, models: GoalModels, cat: ModelCatalog): Effective {
+        models[phase]?.let { return Effective(it, "picked here") }
+        if (phase != "default") models.default?.let { return Effective(it, "from Other agents") }
+        if (models.auto) return Effective(if (phase == "default") cat.autoOther else cat.autoWork, "Auto")
+        return Effective(cat.fallback.ifEmpty { "the CLI's own pick" }, "the machine's default")
+    }
 
     /**
      * Why a typed value is no model, as Sindri would refuse it at creation:
      * an alias or a full id such as `claude-…`; null when it is fine or empty (not set).
      */
-    fun check(phase: String, value: String): String? {
+    fun check(phase: String, value: String, aliases: List<String> = ALIASES): String? {
         val v = value.trim()
-        if (v.isEmpty() || v in ALIASES) return null
+        if (v.isEmpty() || v in aliases) return null
         if (Regex("^claude-[a-z0-9][a-z0-9.-]{0,60}(\\[1m\\])?$").matches(v)) return null
-        return "models.$phase must be an alias (${ALIASES.joinToString(", ")}) or a full model id starting with claude-"
+        return "models.$phase must be an alias (${aliases.joinToString(", ")}) or a full model id starting with claude-"
     }
 
-    fun checkAll(models: GoalModels): String? = MODEL_PHASES.firstNotNullOfOrNull { p -> models[p]?.let { check(p, it) } }
+    fun checkAll(models: GoalModels, aliases: List<String> = ALIASES): String? =
+        MODEL_PHASES.firstNotNullOfOrNull { p -> models[p]?.let { check(p, it, aliases) } }
 
     fun parse(goal: JSONObject): GoalModels {
         val m = goal.optJSONObject("models")

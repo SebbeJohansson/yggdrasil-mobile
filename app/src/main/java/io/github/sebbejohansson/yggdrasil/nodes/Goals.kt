@@ -206,11 +206,11 @@ object Goals {
     }
 
     /** The checks on a new goal, as Sindri's: a title of at most 200, at most 4 projects. */
-    fun checkNew(title: String, repos: List<String>, models: GoalModels = GoalModels()): String? = when {
+    fun checkNew(title: String, repos: List<String>, models: GoalModels = GoalModels(), aliases: List<String> = Models.ALIASES): String? = when {
         title.isBlank() -> "What should be done?"
         title.trim().length > 200 -> "At most 200 characters; put the rest on the desktop as context"
         repos.size > 4 -> "At most 4 projects"
-        else -> Models.checkAll(models)
+        else -> Models.checkAll(models, aliases)
     }
 
     /** Sindri's limits on a goal's files: 10 MB each, 8 a goal, a name of at most 200. */

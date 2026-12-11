@@ -72,6 +72,9 @@ fun MachineGoals(d: DeviceSessions, goals: List<MachineGoal>, vm: CodeViewModel,
     var repos by remember(d.device) { mutableStateOf(listOf<String>()) }
     var adding by remember(d.device) { mutableStateOf(false) }
     var models by remember(d.device) { mutableStateOf(GoalModels()) }
+    var catalog by remember(d.device) { mutableStateOf(ModelCatalog.BUILT_IN) }
+    // What this machine's Sindri lets you pick; the built-in list stands until it answers (an older one never does).
+    LaunchedEffect(d.device) { vm.onMachine(d.device) { it.models() }.onSuccess { c -> if (c != null) catalog = c } }
     var files by remember(d.device) { mutableStateOf(listOf<Pair<String, ByteArray>>()) }
     val context = androidx.compose.ui.platform.LocalContext.current
     val picker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -138,10 +141,10 @@ fun MachineGoals(d: DeviceSessions, goals: List<MachineGoal>, vm: CodeViewModel,
             }
             HudButton("Attach files", { picker.launch(arrayOf("*/*")) }, kind = HudButtonKind.SMALL)
             HudLabel("Models (optional)", color = Hud.overlay2)
-            GoalModelsEditor(models) { models = it }
+            GoalModelsEditor(models, catalog) { models = it }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 HudButton("Create draft", {
-                    val problem = Goals.checkNew(title, repos, models)
+                    val problem = Goals.checkNew(title, repos, models, catalog.aliases)
                     if (problem != null) {
                         note = problem
                     } else {

@@ -97,6 +97,9 @@ open class MachineClient(private val machine: Machine, private val token: String
         JSONObject(call("sindri", "POST", "/v1/usage", Usage.postBody(device, rows), timeoutMs = 15_000)).optInt("received")
 
     /** Its goals (Sindri's GET /v1/goals). */
+    /** What Sindri says can be picked (GET /v1/models); null from an older Sindri without the route, or when it can't be read. */
+    fun models(): ModelCatalog? = runCatching { ModelCatalog.parse(call("sindri", "GET", "/v1/models", timeoutMs = 4_000)) }.getOrNull()
+
     fun goals(): List<MachineGoal> = Goals.parse(call("sindri", "GET", "/v1/goals"))
 
     /**

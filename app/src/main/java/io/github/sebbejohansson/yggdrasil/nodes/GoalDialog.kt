@@ -76,6 +76,8 @@ fun GoalDialog(d: DeviceSessions, goalId: Long, vm: CodeViewModel, onRead: (Read
     var confirmApprove by remember(goalId) { mutableStateOf(false) }
     var confirmForce by remember(goalId) { mutableStateOf(false) }
     val shots = remember(goalId) { ShotCache() }
+    var catalog by remember(d.device) { mutableStateOf(ModelCatalog.BUILT_IN) }
+    LaunchedEffect(d.device) { vm.onMachine(d.device) { it.models() }.onSuccess { c -> if (c != null) catalog = c } }
 
     fun act(doing: String, done: String, block: (MachineClient) -> Unit) {
         busy = true
@@ -122,7 +124,7 @@ fun GoalDialog(d: DeviceSessions, goalId: Long, vm: CodeViewModel, onRead: (Read
                     PartCard(d, goal, p, vm, shots, focus = p.agent == goal.nextAgent, onRead = onRead, act = ::act)
                 }
                 if (goal.files.isNotEmpty()) GoalFilesCard(goal)
-                GoalModelsCard(goal, busy, act = ::act)
+                GoalModelsCard(goal, busy, catalog, act = ::act)
                 if (goal.parts.isNotEmpty()) GoalUsageCard(d, goal, vm)
             }
         }
